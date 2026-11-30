@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 import pydantic
 
-from app.guidance import guide_links, ids, link_targets, links, models, source_links
+from app.guidance import ids, link_targets, links, models, source_links
 
 # The digits a version number is written in: ASCII only, where `str.isdigit` would
 # also take superscripts and other scripts' digits.
@@ -327,12 +327,12 @@ class DocumentPage(pydantic.BaseModel):
 
 
 class ListedLink(pydantic.BaseModel):
-    """A link to a document or a folder, by its id, its place among all the guide's
-    links, from 1, its kind and its words, so that a reader can pair it with the link
-    it shows."""
+    """A link to a document or a folder, by its id, the address the guide's content
+    gives it, its kind and its words: a reader pairs it with a link it shows by the
+    address and the words, whatever their order."""
 
     id: str
-    position: int
+    href: str
     kind: link_targets.Kind
     text: str
 
@@ -346,14 +346,17 @@ class GuideLinks(pydantic.BaseModel):
     items: list[ListedLink]
 
     @classmethod
-    def from_models(cls, found: list[guide_links.GuideLink]) -> GuideLinks:
+    def from_models(cls, found: list[links.ListedLink]) -> GuideLinks:
         return cls(
-            versionId=found[0].version_id if found else None,
+            versionId=found[0].link.version_id if found else None,
             items=[
                 ListedLink(
-                    id=link.id, position=link.position, kind=link.kind, text=link.text
+                    id=listed.link.id,
+                    href=listed.href,
+                    kind=listed.link.kind,
+                    text=listed.link.text,
                 )
-                for link in found
+                for listed in found
             ],
         )
 

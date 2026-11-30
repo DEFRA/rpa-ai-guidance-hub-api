@@ -513,18 +513,18 @@
         "type": "object"
       },
       "ListedLink": {
-        "description": "A link to a document or a folder, by its id, its place among all the guide's\nlinks, from 1, its kind and its words, so that a reader can pair it with the link\nit shows.",
+        "description": "A link to a document or a folder, by its id, the address the guide's content\ngives it, its kind and its words: a reader pairs it with a link it shows by the\naddress and the words, whatever their order.",
         "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
           },
           "kind": {
             "$ref": "#/components/schemas/Kind"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
           },
           "text": {
             "title": "Text",
@@ -533,7 +533,7 @@
         },
         "required": [
           "id",
-          "position",
+          "href",
           "kind",
           "text"
         ],

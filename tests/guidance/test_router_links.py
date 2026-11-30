@@ -220,50 +220,6 @@ class TestAChoiceForALink:
             },
         )
 
-
-class TestAGuidesLinks:
-    async def test_are_those_to_documents_and_folders_of_its_version_by_place_and_words(
-        self, client, database
-    ):
-        linking = await _guide(
-            database,
-            "Claims guide",
-            markdown=f"{MARKDOWN}\nUse the [Claim Checks Guide]({FOLDER}).\n",
-        )
-
-        response = await client.get(f"/guides/{linking.document_id}/links")
-
-        assert (response.status_code, response.json()) == (
-            200,
-            {
-                "versionId": str(linking.id),
-                "items": [
-                    {
-                        "id": f"{linking.id}.{FORM_POSITION}",
-                        "position": FORM_POSITION,
-                        "kind": "word-document",
-                        "text": "the claim form",
-                    },
-                    {
-                        "id": f"{linking.id}.3",
-                        "position": 3,
-                        "kind": "folder",
-                        "text": "Claim Checks Guide",
-                    },
-                ],
-            },
-        )
-
-    async def test_are_none_for_a_guide_with_no_record_of_them(self, client, database):
-        guide = await _guide(database, "Claims guide")
-
-        response = await client.get(f"/guides/{guide.document_id}/links")
-
-        assert (response.status_code, response.json()) == (
-            200,
-            {"versionId": None, "items": []},
-        )
-
     async def test_for_a_folder_link_with_no_words_would_change_those_with_its_picture(
         self, client, database
     ):
@@ -285,6 +241,67 @@ class TestAGuidesLinks:
         )
 
         assert response.json().get("reach") == {"links": 2, "guides": 2}
+
+
+class TestAGuidesLinks:
+    async def test_are_those_to_documents_and_folders_by_address_and_words(
+        self, client, database
+    ):
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=f"{MARKDOWN}\nUse the [Claim Checks Guide]({FOLDER}).\n",
+        )
+
+        response = await client.get(f"/guides/{linking.document_id}/links")
+
+        assert (response.status_code, response.json()) == (
+            200,
+            {
+                "versionId": str(linking.id),
+                "items": [
+                    {
+                        "id": f"{linking.id}.{FORM_POSITION}",
+                        "href": FORM,
+                        "kind": "word-document",
+                        "text": "the claim form",
+                    },
+                    {
+                        "id": f"{linking.id}.3",
+                        "href": FOLDER,
+                        "kind": "folder",
+                        "text": "Claim Checks Guide",
+                    },
+                ],
+            },
+        )
+
+    async def test_are_none_for_a_guide_with_no_record_of_them(self, client, database):
+        guide = await _guide(database, "Claims guide")
+
+        response = await client.get(f"/guides/{guide.document_id}/links")
+
+        assert (response.status_code, response.json()) == (
+            200,
+            {"versionId": None, "items": []},
+        )
+
+    async def test_give_a_link_to_a_document_a_guide_came_from_that_guides_page(
+        self, client, database
+    ):
+        """Its address as the guide's content gives it, so the page can find it."""
+        form_guide = await _guide(
+            database,
+            "Fill in the claim form",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+
+        response = await client.get(f"/guides/{linking.document_id}/links")
+
+        assert [item.get("href") for item in response.json()["items"]] == [
+            f"/guides/{form_guide.document_id}"
+        ]
 
 
 class TestALinkTheGuideDoesNotHave:

@@ -8,7 +8,7 @@ import dataclasses
 import enum
 from typing import TYPE_CHECKING
 
-from app.guidance import guide_links, ids, records
+from app.guidance import guide_links, ids, linked_guides, records
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
@@ -48,6 +48,36 @@ class LinkNow:
     link: guide_links.GuideLink
     goes_to: LinkedGuide | None
     reach: Reach
+
+
+@dataclasses.dataclass(frozen=True)
+class ListedLink:
+    """A link, and the address the guide's content gives it."""
+
+    link: guide_links.GuideLink
+    href: str
+
+
+async def listed(
+    database: pymongo.asynchronous.database.AsyncDatabase, guide_id: ids.DocumentId
+) -> list[ListedLink]:
+    """The guide's links to documents and folders, each with the address its content
+    gives it: the guide's page that came from the link's document (`linked_guides`),
+    or the link as written."""
+    found = await guide_links.links_of(database, guide_id)
+    known = await records.guides_known_by(
+        database, {link.canonical_link for link in found}
+    )
+
+    return [
+        ListedLink(
+            link,
+            linked_guides.page_of(known[link.canonical_link])
+            if link.canonical_link in known
+            else link.source_link,
+        )
+        for link in found
+    ]
 
 
 async def find(
