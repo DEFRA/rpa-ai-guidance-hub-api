@@ -384,7 +384,7 @@
       },
       "JsonValue": {},
       "LinkNow": {
-        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), and the guide in the\nhub it goes to instead of the document, if any.",
+        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), the guide in the hub\nit goes to instead of the document, if any, and every link to that document.",
         "properties": {
           "fileName": {
             "anyOf": [
@@ -415,6 +415,9 @@
             "title": "Link",
             "type": "string"
           },
+          "sameDocument": {
+            "$ref": "#/components/schemas/Reach"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -425,7 +428,8 @@
           "text",
           "link",
           "fileName",
-          "goesTo"
+          "goesTo",
+          "sameDocument"
         ],
         "title": "LinkNow",
         "type": "object"
@@ -1082,6 +1086,25 @@
           }
         },
         "title": "Preferences",
+        "type": "object"
+      },
+      "Reach": {
+        "description": "How many links, in how many guides, a choice for one of them changes.",
+        "properties": {
+          "guides": {
+            "title": "Guides",
+            "type": "integer"
+          },
+          "links": {
+            "title": "Links",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "links",
+          "guides"
+        ],
+        "title": "Reach",
         "type": "object"
       },
       "RebuildRequest": {

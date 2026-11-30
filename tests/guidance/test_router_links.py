@@ -35,6 +35,12 @@ MARKDOWN = (
 )
 FORM_POSITION = 2
 
+# The form in the path form, which has the same canonical link, and another document.
+FORM_BY_PATH = (
+    "https://example.sharepoint.com/teams/Team1234/Claims/The%20Claim%20Form.docx"
+)
+RULES = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/Rules.docx?d=w2"
+
 
 @pytest.fixture(autouse=True)
 async def database(mongo_database):
@@ -111,6 +117,7 @@ class TestALinkToAWordDocument:
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
                 "goesTo": None,
+                "sameDocument": {"links": 1, "guides": 1},
             },
         )
 
@@ -140,8 +147,32 @@ class TestALinkToAWordDocument:
                     "title": "Fill in the claim form",
                     "because": "source-link",
                 },
+                "sameDocument": {"links": 1, "guides": 1},
             },
         )
+
+
+class TestAChoiceForALink:
+    async def test_would_change_every_link_to_the_same_document_in_every_guide(
+        self, client, database
+    ):
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=f"{MARKDOWN}\nSend [the form]({FORM}) back.\n",
+        )
+        await _guide(
+            database,
+            "Payments guide",
+            markdown=f"Use [the form]({FORM_BY_PATH}) and [the rules]({RULES}).\n",
+        )
+        await _guide(database, "Rules guide", markdown=f"Read [the rules]({RULES}).\n")
+
+        response = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+        )
+
+        assert response.json().get("sameDocument") == {"links": 3, "guides": 2}
 
 
 class TestALinkTheGuideDoesNotHave:

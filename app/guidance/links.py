@@ -32,11 +32,22 @@ class LinkedGuide:
 
 
 @dataclasses.dataclass(frozen=True)
+class Reach:
+    """How many links, in how many guides, go to one document: what a choice for any
+    one of them changes."""
+
+    links: int
+    guides: int
+
+
+@dataclasses.dataclass(frozen=True)
 class LinkNow:
-    """A link, and the guide it goes to instead of its document, if any."""
+    """A link, the guide it goes to instead of its document, if any, and every link to
+    the same document."""
 
     link: guide_links.GuideLink
     goes_to: LinkedGuide | None
+    same_document: Reach
 
 
 async def find(
@@ -54,11 +65,22 @@ async def find(
         message = f"Guide {guide_id} has no link {link_id}"
         raise NoSuchLinkError(message)
 
+    alike = await guide_links.links_to(database, link.canonical_link)
+    same_document = Reach(len(alike), len({each.guide_id for each in alike}))
+
+    return LinkNow(link, await _linked_guide(database, link), same_document)
+
+
+async def _linked_guide(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    link: guide_links.GuideLink,
+) -> LinkedGuide | None:
+    """The guide that came from the link's document, if any."""
     known = await records.guides_known_by(database, [link.canonical_link])
     target = known.get(link.canonical_link)
     if target is None:
-        return LinkNow(link, None)
+        return None
 
     latest = await records.latest_version(database, target)
     title = None if latest is None else latest.title
-    return LinkNow(link, LinkedGuide(target, title, Because.SOURCE_LINK))
+    return LinkedGuide(target, title, Because.SOURCE_LINK)

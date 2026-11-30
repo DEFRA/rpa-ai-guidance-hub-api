@@ -334,16 +334,24 @@ class LinkedGuide(pydantic.BaseModel):
     because: links.Because
 
 
+class Reach(pydantic.BaseModel):
+    """How many links, in how many guides, a choice for one of them changes."""
+
+    links: int
+    guides: int
+
+
 class LinkNow(pydantic.BaseModel):
     """A link in a guide's latest version that names a document: its words, the link
-    as written, the file it names (none for a Document ID link), and the guide in the
-    hub it goes to instead of the document, if any."""
+    as written, the file it names (none for a Document ID link), the guide in the hub
+    it goes to instead of the document, if any, and every link to that document."""
 
     id: str
     text: str
     link: str
     file_name: str | None = pydantic.Field(alias="fileName")
     goes_to: LinkedGuide | None = pydantic.Field(alias="goesTo")
+    same_document: Reach = pydantic.Field(alias="sameDocument")
 
     @classmethod
     def from_model(cls, now: links.LinkNow) -> LinkNow:
@@ -357,6 +365,9 @@ class LinkNow(pydantic.BaseModel):
             if goes_to is None
             else LinkedGuide(
                 guideId=goes_to.id, title=goes_to.title, because=goes_to.because
+            ),
+            sameDocument=Reach(
+                links=now.same_document.links, guides=now.same_document.guides
             ),
         )
 

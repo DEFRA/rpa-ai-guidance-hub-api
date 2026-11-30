@@ -222,3 +222,19 @@ async def guides_linking_to(
         {f"{_LINKS}.{_CANONICAL_LINK}": canonical_link}, {"_id": 1}
     )
     return sorted([record["_id"] async for record in cursor])
+
+
+@mongo_timeouts.mongo(mongo_timeouts.FAST)
+async def links_to(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    canonical_link: str,
+) -> list[GuideLink]:
+    """Every link to `canonical_link` in the guides' latest versions, found through
+    the index on it."""
+    cursor = database[GUIDE_LINKS].find({f"{_LINKS}.{_CANONICAL_LINK}": canonical_link})
+    return [
+        GuideLink.from_entry(record, entry)
+        async for record in cursor
+        for entry in record[_LINKS]
+        if entry[_CANONICAL_LINK] == canonical_link
+    ]
