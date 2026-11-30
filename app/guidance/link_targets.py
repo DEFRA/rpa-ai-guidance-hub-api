@@ -41,8 +41,7 @@ class Kind(enum.StrEnum):
     NETWORK_SHARE = "network-share"
 
 
-# The kinds of link that name a document for certain: a guide keeps them, and a
-# source link must be one.
+# The kinds of link that name a document for certain: a source link must be one.
 NAMING_A_DOCUMENT = (Kind.WORD_DOCUMENT, Kind.DOCUMENT_ID)
 
 

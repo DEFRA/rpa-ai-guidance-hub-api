@@ -63,7 +63,7 @@ def _version(
 
 
 class TestAVersionsLinks:
-    async def test_are_those_to_a_named_word_document_with_where_each_is(
+    async def test_are_those_to_a_named_word_document_or_a_folder_with_where_each_is(
         self, database
     ):
         version = _version()
@@ -76,6 +76,7 @@ class TestAVersionsLinks:
         ] == [
             (1, None, 1, "the guide index"),
             (2, INTRODUCTION, 1, "the claim form"),
+            (6, CHECKS, 3, "the claims folder"),
             (7, CHECKS, 4, "the form again"),
         ]
 
@@ -97,6 +98,7 @@ class TestAVersionsLinks:
             None,
             kept.sections["1-introduction"].id,
             kept.sections["2-checks"].id,
+            kept.sections["2-checks"].id,
         ]
 
     async def test_keep_the_link_as_written_and_its_canonical_form(self, database):
@@ -117,7 +119,7 @@ class TestAVersionsLinks:
         await guide_links.keep(database, version, MARKDOWN)
         await guide_links.keep(database, version, MARKDOWN)
 
-        assert len(await guide_links.links_of(database, version.document_id)) == 3
+        assert len(await guide_links.links_of(database, version.document_id)) == 4
 
     async def test_are_none_for_a_guide_without_such_links(self, database):
         version = _version()
@@ -218,7 +220,7 @@ class TestANewVersion:
         await guide_links.keep(database, version, MARKDOWN)
         await guide_links.keep(database, _version(version.document_id), "No links.")
 
-        assert len(await guide_links.links_of(database, other.document_id)) == 3
+        assert len(await guide_links.links_of(database, other.document_id)) == 4
 
 
 class TestTheGuidesThatLinkToADocument:

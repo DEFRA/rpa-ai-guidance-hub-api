@@ -1,10 +1,10 @@
-"""The links to SharePoint Word documents in each guide's latest version, one record per
-guide in `guide_links`, so the guides that link to a document can be found by its
-canonical link.
+"""The links to SharePoint Word documents and folders in each guide's latest version,
+one record per guide in `guide_links`, so the guides that link to a document or a
+folder can be found by its canonical link.
 
-Only a link that `link_targets` finds names a document for certain is kept: a named
-Word document, or a document by its SharePoint Document ID (`NAMING_A_DOCUMENT`). Any
-other link cannot be matched to a document for certain.
+Only a link that `link_targets` finds names a document or a folder for certain is kept
+(`KEPT`): a named Word document, a document by its SharePoint Document ID, or a folder.
+Any other link cannot be matched to its target for certain.
 
 A guide's record is replaced whole, in one write, so a reader never sees two versions'
 links, and two saves cannot each remove the other's. It holds the links of the version
@@ -40,13 +40,15 @@ _SAVED_AT = "savedAt"
 _LINKS = "links"
 _CANONICAL_LINK = "canonicalLink"
 
+KEPT = (*link_targets.NAMING_A_DOCUMENT, link_targets.Kind.FOLDER)
+
 
 @dataclasses.dataclass(frozen=True)
 class GuideLink:
-    """One link to a document in a guide's latest version: where it is (its place
-    among all the guide's links; its section's id, None before the first section,
-    and its order there), its words, the link as written, its canonical link and the
-    file it names, None for a Document ID link that names none."""
+    """One link to a document or a folder in a guide's latest version: where it is
+    (its place among all the guide's links; its section's id, None before the first
+    section, and its order there), its words, the link as written, its canonical link
+    and the file or folder it names, None for a Document ID link that names none."""
 
     guide_id: ids.DocumentId
     version_id: ids.VersionId
@@ -103,7 +105,7 @@ def links_in(
     found: list[GuideLink] = []
     for position, link in enumerate(reading.links_of(markdown), start=1):
         target = link_targets.target_of(link.destination)
-        if target.kind not in link_targets.NAMING_A_DOCUMENT:
+        if target.kind not in KEPT:
             continue
         found.append(
             GuideLink(
