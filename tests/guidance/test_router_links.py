@@ -218,6 +218,44 @@ class TestAChoiceForALink:
         )
 
 
+class TestAGuidesLinks:
+    async def test_are_those_to_documents_and_folders_by_id_place_and_words(
+        self, client, database
+    ):
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=f"{MARKDOWN}\nUse the [Claim Checks Guide]({FOLDER}).\n",
+        )
+
+        response = await client.get(f"/guides/{linking.document_id}/links")
+
+        assert (response.status_code, response.json()) == (
+            200,
+            {
+                "items": [
+                    {
+                        "id": f"{linking.id}.{FORM_POSITION}",
+                        "position": FORM_POSITION,
+                        "text": "the claim form",
+                    },
+                    {
+                        "id": f"{linking.id}.3",
+                        "position": 3,
+                        "text": "Claim Checks Guide",
+                    },
+                ]
+            },
+        )
+
+    async def test_are_none_for_a_guide_with_no_record_of_them(self, client, database):
+        guide = await _guide(database, "Claims guide")
+
+        response = await client.get(f"/guides/{guide.document_id}/links")
+
+        assert (response.status_code, response.json()) == (200, {"items": []})
+
+
 class TestALinkTheGuideDoesNotHave:
     @pytest.mark.parametrize(
         "position",

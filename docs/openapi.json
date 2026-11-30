@@ -288,6 +288,23 @@
         "title": "DocumentSummary",
         "type": "object"
       },
+      "GuideLinks": {
+        "description": "A guide's links to documents and folders, in order.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ListedLink"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GuideLinks",
+        "type": "object"
+      },
       "GuideMatches": {
         "description": "Where the words are in the version searched: in each section holding them, in\nthe guide's order.",
         "properties": {
@@ -463,6 +480,30 @@
           "because"
         ],
         "title": "LinkedGuide",
+        "type": "object"
+      },
+      "ListedLink": {
+        "description": "A link to a document or a folder, by its id, its place among all the guide's\nlinks, from 1, and its words, so that a reader can pair it with the link it shows.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "text"
+        ],
+        "title": "ListedLink",
         "type": "object"
       },
       "Match": {
@@ -2310,6 +2351,55 @@
           }
         ],
         "summary": "Read Content",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links": {
+      "get": {
+        "description": "The guide's links to documents and folders in its latest version, in order; none\nfor a guide whose links were never recorded.",
+        "operationId": "read_links_guides__document_id__links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuideLinks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Links",
         "tags": [
           "guides"
         ]

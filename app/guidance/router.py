@@ -21,6 +21,7 @@ from app import config
 from app.common import mongo, s3, tracing
 from app.guidance import (
     conversion,
+    guide_links,
     ids,
     linked_guides,
     links,
@@ -296,6 +297,17 @@ async def read_document(
 ) -> schemas.Document:
     """One document: what it is, and every version of it there has been."""
     return await _answered(database, document_id)
+
+
+@router.get("/{document_id}/links")
+async def read_links(
+    document_id: ids.DocumentId, database: Database
+) -> schemas.GuideLinks:
+    """The guide's links to documents and folders in its latest version, in order; none
+    for a guide whose links were never recorded."""
+    return schemas.GuideLinks.from_models(
+        await guide_links.links_of(database, document_id)
+    )
 
 
 @router.get("/{document_id}/links/{link_id}")
