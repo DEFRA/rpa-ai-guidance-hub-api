@@ -998,6 +998,36 @@
         "title": "Preferences",
         "type": "object"
       },
+      "RebuildRequest": {
+        "additionalProperties": false,
+        "description": "Who asked for the rebuild: the hub user the UI vouches for. It is for the log\nonly.",
+        "properties": {
+          "requestedBy": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Requestedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestedBy"
+        ],
+        "title": "RebuildRequest",
+        "type": "object"
+      },
+      "RebuildStarted": {
+        "description": "The rebuild has been started, not finished: how it went is in the log.",
+        "properties": {
+          "status": {
+            "const": "started",
+            "default": "started",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "RebuildStarted",
+        "type": "object"
+      },
       "RecentlyOpened": {
         "description": "The guides the user opened most recently, newest first, as `GET /guides`\nlists them, and each filter's values among them with their counts.",
         "properties": {
@@ -1604,6 +1634,53 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/search-index/rebuild": {
+      "post": {
+        "description": "Give the search service every guide's latest version again, as a save does. It\ndeletes nothing first, and answers at once: the log says how it went.",
+        "operationId": "rebuild_search_index_admin_search_index_rebuild_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rebuild Search Index",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/guides": {
       "get": {
         "description": "The documents there are, a page at a time, in order of when each last\nchanged, with each filter's values and how many guides have each.\n\nFilters take values from the reference data and can be repeated. `no_scheme`\nchooses the guides specific to no scheme, beside any `scheme`s chosen. Follow\n`nextCursor` for the next page; it is null on the last.",
