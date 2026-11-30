@@ -276,7 +276,9 @@ class TestALinksWords:
             "Claim Checks Guide"
         )
 
-    @pytest.mark.parametrize("dash", ["\u2013", "\u2014", "\u2212"])
+    @pytest.mark.parametrize(
+        "dash", ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212"]
+    )
     def test_take_any_dash_as_a_hyphen(self, dash):
         assert guide_links.evened_words(f"Claim {dash} Checks") == "claim - checks"
 
