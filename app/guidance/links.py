@@ -61,7 +61,10 @@ async def find(
         NoSuchLinkError: if the guide's latest version has no such link.
     """
     link = await guide_links.find(database, guide_id, link_id)
-    if link is None:
+    # The links kept lag a new version until its save keeps its own, or for good
+    # when that fails: a link of the version before is not the latest's.
+    latest = await records.latest_version(database, guide_id)
+    if link is None or latest is None or latest.id != link.version_id:
         message = f"Guide {guide_id} has no link {link_id}"
         raise NoSuchLinkError(message)
 

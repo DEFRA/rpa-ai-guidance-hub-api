@@ -320,6 +320,32 @@ class TestALinkTheGuideDoesNotHave:
             {"detail": f"Guide {linking.document_id} has no link {link_id}"},
         )
 
+    async def test_is_not_found_while_its_guides_links_are_a_versions_before(
+        self, client, database
+    ):
+        """A save records a new version, then its links: in between, or when keeping
+        them fails, the links kept are the version before's."""
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await records.create_version(
+            database,
+            models.Version(
+                id=ids.new_version_id(),
+                document_id=linking.document_id,
+                content_url="s3://docs/next/content.md",
+                title="Claims guide",
+                created_at=SAVED + dt.timedelta(days=1),
+                sections={},
+            ),
+        )
+        link_id = f"{linking.id}.{FORM_POSITION}"
+
+        response = await client.get(f"/guides/{linking.document_id}/links/{link_id}")
+
+        assert (response.status_code, response.json()) == (
+            404,
+            {"detail": f"Guide {linking.document_id} has no link {link_id}"},
+        )
+
     @pytest.mark.parametrize(
         "link_id",
         [
