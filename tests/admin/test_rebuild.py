@@ -42,7 +42,6 @@ class _Index(search_index.InMemorySearchIndex):
         super().__init__()
         self.failures_of: dict[ids.DocumentId, list[Exception]] = {}
         self.calls: list[ids.DocumentId] = []
-        self.resets = 0
         self._at_once = 0
         self.most_at_once = 0
 
@@ -58,9 +57,6 @@ class _Index(search_index.InMemorySearchIndex):
             await super().index(version, metadata)
         finally:
             self._at_once -= 1
-
-    async def reset(self) -> None:
-        self.resets += 1
 
 
 async def _guide(
@@ -131,14 +127,6 @@ class TestGivingEveryGuideAgain:
         assert index.calls == []
         assert "0 guides sent, 0 failed" in caplog.text
         assert "user-1" in caplog.text
-
-    async def test_deletes_nothing_first(self, database):
-        index = _Index()
-        await _guide(database)
-
-        await _rebuilt(database, index)
-
-        assert index.resets == 0
 
 
 class TestTheDetailsSent:

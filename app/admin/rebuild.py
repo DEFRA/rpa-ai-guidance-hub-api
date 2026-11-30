@@ -1,8 +1,7 @@
 """Give the search service every guide again.
 
 Each document's newest version is sent as a save sends it - the same details, the same
-status - and nothing is deleted first: that is the reset, asked for separately. It is
-safe on a live index. The search service applies a version it already holds as it did
+status - and nothing is deleted first. It is safe on a live index. The search service applies a version it already holds as it did
 before, and does not let an older version replace a newer one.
 
 A version it refuses, or cannot be given after some tries, is logged and passed over,
