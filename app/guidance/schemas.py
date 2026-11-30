@@ -328,13 +328,15 @@ class DocumentPage(pydantic.BaseModel):
 
 class ListedLink(pydantic.BaseModel):
     """A link to a document or a folder, by its id, the address the guide's content
-    gives it, its kind and its words: a reader pairs it with a link it shows by the
-    address and the words, whatever their order."""
+    gives it, its kind, its words and the picture it holds, if any: a reader pairs it
+    with a link it shows by the address and the words, or the picture for a link with
+    no words, whatever their order."""
 
     id: str
     href: str
     kind: link_targets.Kind
     text: str
+    picture: str | None
 
 
 class GuideLinks(pydantic.BaseModel):
@@ -355,6 +357,7 @@ class GuideLinks(pydantic.BaseModel):
                     href=listed.href,
                     kind=listed.link.kind,
                     text=listed.link.text,
+                    picture=listed.link.picture,
                 )
                 for listed in found
             ],

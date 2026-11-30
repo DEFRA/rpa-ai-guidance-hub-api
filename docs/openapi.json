@@ -513,7 +513,7 @@
         "type": "object"
       },
       "ListedLink": {
-        "description": "A link to a document or a folder, by its id, the address the guide's content\ngives it, its kind and its words: a reader pairs it with a link it shows by the\naddress and the words, whatever their order.",
+        "description": "A link to a document or a folder, by its id, the address the guide's content\ngives it, its kind, its words and the picture it holds, if any: a reader pairs it\nwith a link it shows by the address and the words, or the picture for a link with\nno words, whatever their order.",
         "properties": {
           "href": {
             "title": "Href",
@@ -526,6 +526,17 @@
           "kind": {
             "$ref": "#/components/schemas/Kind"
           },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -535,7 +546,8 @@
           "id",
           "href",
           "kind",
-          "text"
+          "text",
+          "picture"
         ],
         "title": "ListedLink",
         "type": "object"

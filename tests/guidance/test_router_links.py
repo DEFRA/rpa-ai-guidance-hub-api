@@ -265,12 +265,14 @@ class TestAGuidesLinks:
                         "href": FORM,
                         "kind": "word-document",
                         "text": "the claim form",
+                        "picture": None,
                     },
                     {
                         "id": f"{linking.id}.3",
                         "href": FOLDER,
                         "kind": "folder",
                         "text": "Claim Checks Guide",
+                        "picture": None,
                     },
                 ],
             },
@@ -285,6 +287,23 @@ class TestAGuidesLinks:
             200,
             {"versionId": None, "items": []},
         )
+
+    async def test_give_a_link_with_no_words_the_picture_it_holds(
+        self, client, database
+    ):
+        """Two such links to one folder differ only by their pictures."""
+        checks, reductions = "../assets/0a1b2c.png", "../assets/9f8e7d.png"
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=f"See [![]({checks})]({FOLDER}) and [![]({reductions})]({FOLDER}).\n",
+        )
+
+        response = await client.get(f"/guides/{linking.document_id}/links")
+
+        assert [
+            (item.get("text"), item.get("picture")) for item in response.json()["items"]
+        ] == [("", checks), ("", reductions)]
 
     async def test_give_a_link_to_a_document_a_guide_came_from_that_guides_page(
         self, client, database
