@@ -29,7 +29,8 @@
       "Because": {
         "description": "Why a link goes to a guide in the hub.",
         "enum": [
-          "source-link"
+          "source-link",
+          "choice"
         ],
         "title": "Because",
         "type": "string"

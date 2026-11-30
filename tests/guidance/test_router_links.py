@@ -14,7 +14,15 @@ import pytest
 
 from app.common import mongo
 from app.entrypoints import fastapi
-from app.guidance import guide_links, ids, models, records, source_links
+from app.guidance import (
+    guide_links,
+    ids,
+    link_choices,
+    models,
+    records,
+    router,
+    source_links,
+)
 
 FORM = (
     "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/The%20Claim%20Form.docx"
@@ -49,6 +57,7 @@ FOLDER = (
 FOLDER_SHARED = (
     "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/General?csf=1"
 )
+FOLDER_CANONICAL = "https://example.sharepoint.com/teams/team1234/claims/general"
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +66,13 @@ async def database(mongo_database):
     matches."""
     await records.ensure_indexes(mongo_database)
     await guide_links.ensure_indexes(mongo_database)
-    for collection in (records.DOCUMENTS, records.VERSIONS, guide_links.GUIDE_LINKS):
+    await link_choices.ensure_indexes(mongo_database)
+    for collection in (
+        records.DOCUMENTS,
+        records.VERSIONS,
+        guide_links.GUIDE_LINKS,
+        link_choices.LINK_CHOICES,
+    ):
         await mongo_database[collection].delete_many({})
     fastapi.app.dependency_overrides[mongo.get_db] = lambda: mongo_database
     yield mongo_database
@@ -320,6 +335,106 @@ class TestAGuidesLinks:
 
         assert [item.get("href") for item in response.json()["items"]] == [
             f"/guides/{form_guide.document_id}"
+        ]
+
+
+class TestAMaintainersChoice:
+    async def test_sends_a_link_to_its_document_to_the_guide_chosen(
+        self, client, database
+    ):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await link_choices.choose(
+            database, link_choices.Target(FORM_CANONICAL, None), chosen.document_id
+        )
+
+        listed = await client.get(f"/guides/{linking.document_id}/links")
+        one = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+        )
+
+        assert (listed.json()["items"][0]["href"], one.json().get("goesTo")) == (
+            f"/guides/{chosen.document_id}",
+            {
+                "guideId": str(chosen.document_id),
+                "title": "Fill in the claim form",
+                "because": "choice",
+            },
+        )
+
+    async def test_sends_the_link_there_in_the_guides_content(
+        self, client, database, mocker
+    ):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await link_choices.choose(
+            database, link_choices.Target(FORM_CANONICAL, None), chosen.document_id
+        )
+        mocker.patch.object(router.store, "read", return_value=MARKDOWN.encode())
+
+        response = await client.get(f"/guides/{linking.document_id}/content")
+
+        assert response.text == MARKDOWN.replace(
+            f"({FORM})", f"(/guides/{chosen.document_id})"
+        )
+
+    async def test_comes_before_the_guide_that_came_from_the_document(
+        self, client, database
+    ):
+        await _guide(
+            database,
+            "The form's own guide",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await link_choices.choose(
+            database, link_choices.Target(FORM_CANONICAL, None), chosen.document_id
+        )
+
+        response = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+        )
+
+        assert response.json()["goesTo"]["guideId"] == str(chosen.document_id)
+
+    async def test_of_a_guide_no_longer_in_the_hub_is_not_applied(
+        self, client, database
+    ):
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await link_choices.choose(
+            database, link_choices.Target(FORM_CANONICAL, None), ids.new_document_id()
+        )
+
+        response = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+        )
+
+        assert response.json()["goesTo"] is None
+
+    async def test_for_a_folder_goes_with_the_words_it_was_made_for(
+        self, client, database
+    ):
+        chosen = await _guide(database, "Claim checks")
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=(
+                f"Use the [Claim Checks Guide]({FOLDER}), "
+                f"then the [Reductions Guide]({FOLDER}).\n"
+            ),
+        )
+        await link_choices.choose(
+            database,
+            link_choices.Target(FOLDER_CANONICAL, "claim checks guide"),
+            chosen.document_id,
+        )
+
+        response = await client.get(f"/guides/{linking.document_id}/links")
+
+        assert [item["href"] for item in response.json()["items"]] == [
+            f"/guides/{chosen.document_id}",
+            FOLDER,
         ]
 
 

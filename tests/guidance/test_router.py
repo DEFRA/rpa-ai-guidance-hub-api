@@ -1045,6 +1045,8 @@ class TestReadingADocumentBack:
         known = mocker.patch.object(
             records, "guides_known_by", return_value={canonical: linked}
         )
+        # No maintainer chose a guide for it: the stand-in database keeps no choices.
+        mocker.patch.object(router.links.link_choices, "of", return_value={})
 
         response = client.get(f"/guides/{DOCUMENT}/content")
 

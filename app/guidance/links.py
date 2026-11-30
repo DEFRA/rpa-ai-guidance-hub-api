@@ -1,16 +1,27 @@
-"""Where a guide's link to a document or a folder goes now: where it is written to, or
-to the guide in the hub that came from that document, as the guide's content shows it
-(`linked_guides`)."""
+"""Where a guide's link to a document or a folder goes now: to the guide in the hub a
+maintainer chose for it (`link_choices`), while that guide is in the hub; else to the
+guide one of whose versions came from its document (`records.guides_known_by`); else
+where it is written to. The guide's content (`linked_guides`), its list of links and
+each link's page all take it from `destinations`."""
 
 from __future__ import annotations
 
 import dataclasses
 import enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
-from app.guidance import guide_links, ids, linked_guides, records
+from app.guidance import (
+    guide_links,
+    ids,
+    link_choices,
+    link_targets,
+    linked_guides,
+    records,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import pymongo.asynchronous.database
 
 
@@ -22,6 +33,28 @@ class Because(enum.StrEnum):
     """Why a link goes to a guide in the hub."""
 
     SOURCE_LINK = "source-link"
+    CHOICE = "choice"
+
+
+class _Link(Protocol):
+    """A link to a document or a folder, as read from a guide or from its record."""
+
+    @property
+    def canonical_link(self) -> str: ...
+    @property
+    def kind(self) -> link_targets.Kind: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def picture(self) -> str | None: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Destination:
+    """The guide in the hub a link goes to, and why."""
+
+    guide_id: ids.DocumentId
+    because: Because
 
 
 @dataclasses.dataclass(frozen=True)
@@ -62,22 +95,58 @@ async def listed(
     database: pymongo.asynchronous.database.AsyncDatabase, guide_id: ids.DocumentId
 ) -> list[ListedLink]:
     """The guide's links to documents and folders, each with the address its content
-    gives it: the guide's page that came from the link's document (`linked_guides`),
-    or the link as written."""
+    gives it: the page of the guide it goes to, or the link as written."""
     found = await guide_links.links_of(database, guide_id)
-    known = await records.guides_known_by(
-        database, {link.canonical_link for link in found}
-    )
+    going = await destinations(database, found)
 
     return [
         ListedLink(
             link,
-            linked_guides.page_of(known[link.canonical_link])
-            if link.canonical_link in known
-            else link.source_link,
+            link.source_link
+            if destination is None
+            else linked_guides.page_of(destination.guide_id),
         )
-        for link in found
+        for link, destination in zip(found, going, strict=True)
     ]
+
+
+async def destinations(
+    database: pymongo.asynchronous.database.AsyncDatabase, links: Sequence[_Link]
+) -> list[Destination | None]:
+    """Where each of `links` goes in the hub, in the same order; None for one that goes
+    where it is written to. A few queries, whatever the number of links."""
+    targets = [
+        link_choices.Target(
+            link.canonical_link,
+            guide_links.meaning_of(link.kind, link.text, link.picture),
+        )
+        for link in links
+    ]
+    choices = await link_choices.of(database, set(targets))
+    chosen = sorted({choice.guide_id for choice in choices.values()})
+    in_hub = await records.existing(database, chosen) if chosen else set()
+    known = await records.guides_known_by(
+        database, {link.canonical_link for link in links}
+    )
+
+    return [
+        _destination(choices.get(target), in_hub, known.get(link.canonical_link))
+        for link, target in zip(links, targets, strict=True)
+    ]
+
+
+def _destination(
+    choice: link_choices.Choice | None,
+    in_hub: set[ids.DocumentId],
+    known: ids.DocumentId | None,
+) -> Destination | None:
+    """A choice of a guide still in the hub first, then the guide one of whose
+    versions came from the link's document."""
+    if choice is not None and choice.guide_id in in_hub:
+        return Destination(choice.guide_id, Because.CHOICE)
+    if known is not None:
+        return Destination(known, Because.SOURCE_LINK)
+    return None
 
 
 async def find(
@@ -108,12 +177,11 @@ async def _linked_guide(
     database: pymongo.asynchronous.database.AsyncDatabase,
     link: guide_links.GuideLink,
 ) -> LinkedGuide | None:
-    """The guide that came from the link's document, if any."""
-    known = await records.guides_known_by(database, [link.canonical_link])
-    target = known.get(link.canonical_link)
-    if target is None:
+    """The guide the link goes to, if any, with its title."""
+    (destination,) = await destinations(database, [link])
+    if destination is None:
         return None
 
-    latest = await records.latest_version(database, target)
+    latest = await records.latest_version(database, destination.guide_id)
     title = None if latest is None else latest.title
-    return LinkedGuide(target, title, Because.SOURCE_LINK)
+    return LinkedGuide(destination.guide_id, title, destination.because)

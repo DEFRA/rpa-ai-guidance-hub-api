@@ -302,17 +302,21 @@ async def alike(
     whose words, evened out, are its own, as the words name the document meant: for a
     link with no words, the picture it holds."""
     found = await links_to(database, link.canonical_link)
-    if link.kind is not link_targets.Kind.FOLDER:
-        return found
+    meaning = meaning_of(link.kind, link.text, link.picture)
+    return [
+        each
+        for each in found
+        if meaning_of(each.kind, each.text, each.picture) == meaning
+    ]
 
-    meaning = _meaning(link)
-    return [each for each in found if _meaning(each) == meaning]
 
-
-def _meaning(link: GuideLink) -> str | None:
+def meaning_of(kind: link_targets.Kind, text: str, picture: str | None) -> str | None:
     """What says which document in a folder a link means: its evened words, or, where
-    it has none, the address of the picture it holds."""
-    return evened_words(link.text) or link.picture
+    it has none, the address of the picture it holds; None for a link to a document,
+    which means that document."""
+    if kind is not link_targets.Kind.FOLDER:
+        return None
+    return evened_words(text) or picture
 
 
 def evened_words(text: str) -> str:

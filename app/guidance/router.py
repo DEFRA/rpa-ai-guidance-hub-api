@@ -358,11 +358,16 @@ async def read_content(
         )
 
     markdown = content.decode("utf-8")
-    links = await run_in_threadpool(linked_guides.document_links, markdown)
-    known = await records.guides_known_by(
-        database, {link.canonical_link for link in links}
+    found = await run_in_threadpool(linked_guides.document_links, markdown)
+    going = await links.destinations(database, found)
+    return linked_guides.pointed_at(
+        markdown,
+        found,
+        [
+            None if destination is None else destination.guide_id
+            for destination in going
+        ],
     )
-    return linked_guides.pointed_at(markdown, links, known)
 
 
 @router.get("/{document_id}/assets/{name}")
