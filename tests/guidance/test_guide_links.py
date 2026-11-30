@@ -269,7 +269,9 @@ class TestALinksWords:
             pytest.param("‘Claim Checks Guide’", id="in quotation marks"),
             pytest.param("Claim Checks Guide.docx", id="with the file's ending"),
             pytest.param("Claim Checks Guide.docx.", id="with the ending and a stop"),
-            pytest.param("Claim Checks Guide .docx", id="with a space before the ending"),
+            pytest.param(
+                "Claim Checks Guide .docx", id="with a space before the ending"
+            ),
             pytest.param("‘ Claim Checks Guide ’", id="spaced inside quotation marks"),
         ],
     )
