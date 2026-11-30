@@ -158,17 +158,19 @@ def _folder_path(
     marker: str, by_path: bool, path: list[str], query: dict[str, str]
 ) -> list[str] | None:
     """The path of the folder a link opens, by a folder sharing link's own path or by
-    the path a library view's `id` holds; None for any other link, or where that path
-    names a file (its last part has a `.`, as `_file_name` reads it)."""
+    the path a library view's `id` holds; None for any other link, or where a view's
+    path may name a file (its last part has a `.`, as `_file_name` reads it): `:f:`
+    marks a folder for certain."""
     if marker == _FOLDER and by_path:
-        held = path
-    elif not marker and _is_library_view(path) and query.get("id", "").startswith("/"):
-        held = query["id"].split("/")
-    else:
-        return None
+        return _segments(path) or None
+    if not marker and _is_library_view(path) and query.get("id", "").startswith("/"):
+        held = _segments(query["id"].split("/"))
+        return held if held and "." not in held[-1] else None
+    return None
 
-    folder = [segment for segment in held if segment]
-    return folder if folder and "." not in folder[-1] else None
+
+def _segments(path: list[str]) -> list[str]:
+    return [segment for segment in path if segment]
 
 
 def _is_library_view(path: list[str]) -> bool:

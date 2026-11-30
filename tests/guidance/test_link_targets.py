@@ -260,6 +260,23 @@ class TestAFolder:
         )
 
 
+class TestAFolderSharingLink:
+    def test_is_a_folder_whatever_its_name_holds(self):
+        """`:f:` marks a folder for certain, so a dot in its name does not make it a
+        file, as it may in a library view's `id`."""
+        link = (
+            "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/Guides%20v1.2"
+        )
+
+        target = _target(link)
+
+        assert (target.kind, target.canonical_link, target.file_name) == (
+            link_targets.Kind.FOLDER,
+            "https://example.sharepoint.com/teams/team1234/claims/guides%20v1.2",
+            "Guides v1.2",
+        )
+
+
 class TestAnotherSharePointItem:
     @pytest.mark.parametrize(
         ("link", "canonical"),
