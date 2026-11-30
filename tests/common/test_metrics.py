@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
+import time
 
 import pytest
 from aws_embedded_metrics import storage_resolution
@@ -17,9 +20,21 @@ def _with_metrics(mocker, *, enabled: bool) -> None:
     mocker.patch.object(config, "get_config", return_value=patched)
 
 
+def _drain() -> None:
+    """Wait until the sender has sent everything queued so far."""
+    metrics._pending.join()
+
+
 @pytest.fixture
 def enabled(mocker) -> None:
     _with_metrics(mocker, enabled=True)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_left_to_send():
+    """So no test's metrics are sent while the next one runs."""
+    yield
+    _drain()
 
 
 @pytest.fixture
@@ -45,6 +60,7 @@ class TestEmittingAMetric:
         self, metrics_logger, emit, unit
     ):
         await emit("GuidesSaved", 3)
+        _drain()
 
         metrics_logger.put_metric.assert_called_once_with(
             "GuidesSaved", 3, unit, storage_resolution.StorageResolution.STANDARD
@@ -84,10 +100,53 @@ class TestAMetricThatCannotBeSent:
 
         with caplog.at_level(logging.WARNING, logger="app.common.metrics"):
             await metrics.counter("GuidesSaved")
+            _drain()
 
         [record] = caplog.records
         assert record.getMessage() == "Could not send metric GuidesSaved"
         assert record.exc_info is not None
+
+    async def test_does_not_stop_the_next_being_sent(self, metrics_logger):
+        metrics_logger.flush_sync.side_effect = [OSError("agent away"), None]
+
+        await metrics.counter("GuidesSaved")
+        await metrics.counter("GuidesSaved")
+        _drain()
+
+        assert metrics_logger.flush_sync.call_count == 2  # noqa: PLR2004
+
+
+@pytest.mark.usefixtures("enabled")
+class TestASlowAgent:
+    async def test_does_not_hold_up_the_caller(self, metrics_logger):
+        released = threading.Event()
+        metrics_logger.flush_sync.side_effect = lambda: released.wait(5)
+        started = time.perf_counter()
+
+        try:
+            await metrics.counter("GuidesSaved")
+            elapsed = time.perf_counter() - started
+        finally:
+            released.set()
+
+        assert elapsed < 1
+
+        _drain()
+        metrics_logger.flush_sync.assert_called_once_with()
+
+    async def test_with_too_many_waiting_drops_the_metric(
+        self, mocker, metrics_logger, caplog
+    ):
+        mocker.patch.object(metrics._pending, "put_nowait", side_effect=queue.Full)
+
+        with caplog.at_level(logging.WARNING, logger="app.common.metrics"):
+            await metrics.counter("GuidesSaved")
+
+        [record] = caplog.records
+        assert record.getMessage() == (
+            "Dropped metric GuidesSaved: too many waiting to be sent"
+        )
+        metrics_logger.flush_sync.assert_not_called()
 
 
 @pytest.mark.usefixtures("enabled")
@@ -112,6 +171,7 @@ class TestTimingABlock:
         with pytest.raises(RuntimeError, match="database unavailable"):
             await timed_failure()
 
+        _drain()
         metrics_logger.put_metric.assert_called_once()
         metrics_logger.flush_sync.assert_called_once_with()
 
@@ -130,6 +190,7 @@ class TestTheRealLibrary:
         )
 
         await metrics.counter("MongoTimeouts", 1, {"Tier": "FAST"})
+        _drain()
 
         [line] = capsys.readouterr().out.splitlines()
         emitted = json.loads(line)

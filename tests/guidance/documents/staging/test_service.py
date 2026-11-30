@@ -4,10 +4,12 @@ from collections.abc import Iterator
 from typing import Any
 
 import boto3
+import botocore.exceptions
 import pytest
 from moto import mock_aws
 
-from app.guidance.documents.staging import models, service
+from app.common import metrics
+from app.guidance.documents.staging import models, service, upload_metrics
 from app.guidance.parsing import errors, parser
 from app.guidance.parsing import models as parsing_models
 from tests.fakes import staging_store as staging_store_fake
@@ -94,6 +96,72 @@ class TestValidateAndParse:
         assert staged_document.parse_error == "corrupted zip archive"
         # Metadata extraction must not run against a document that failed validation.
         assert parse_minimal_calls == []
+
+
+class TestChecksAreCounted:
+    @pytest.fixture
+    def counted(self, mocker):
+        return mocker.patch.object(metrics, "counter")
+
+    @pytest.fixture
+    def timed(self, mocker):
+        return mocker.patch.object(metrics, "millis")
+
+    async def test_a_document_that_parses_is_counted_and_timed(
+        self, staging_service, monkeypatch, counted, timed
+    ):
+        document = models.UploadedDocument("file-1", "first.docx")
+        info = parsing_models.MinimalDocumentInfo(title="Parsed Title")
+        monkeypatch.setattr(parser, "parse_docx", lambda _source: None)
+        monkeypatch.setattr(parser, "parse_minimal", lambda _source: info)
+        await staging_service.handle_callback(document)
+
+        await staging_service.validate_and_parse(document)
+
+        counted.assert_awaited_once_with(
+            upload_metrics.PARSE_METRIC, 1, {"Outcome": "parsed"}
+        )
+        timed.assert_awaited_once()
+        assert timed.await_args.args[0] == upload_metrics.PARSE_DURATION_METRIC
+        assert timed.await_args.args[1] >= 0
+
+    async def test_a_file_that_is_not_a_document_is_counted_and_not_timed(
+        self, staging_service, monkeypatch, counted, timed
+    ):
+        document = models.UploadedDocument("file-1", "first.docx")
+
+        def _raise_parse_error(_source: bytes) -> parsing_models.MarkdownDocument:
+            msg = "corrupted zip archive"
+            raise errors.DocumentParseError(msg)
+
+        monkeypatch.setattr(parser, "parse_docx", _raise_parse_error)
+        await staging_service.handle_callback(document)
+
+        await staging_service.validate_and_parse(document)
+
+        counted.assert_awaited_once_with(
+            upload_metrics.PARSE_METRIC, 1, {"Outcome": "invalid"}
+        )
+        timed.assert_not_awaited()
+
+    async def test_a_check_that_itself_fails_is_counted_and_still_raises(
+        self, staging_service, staging_store, counted, timed
+    ):
+        """Nothing marks its record, so it stays in progress: the count is the only
+        sign of it besides the log."""
+        document = models.UploadedDocument("file-1", "not-in-the-bucket.docx")
+        await staging_service.handle_callback(document)
+
+        with pytest.raises(botocore.exceptions.ClientError):
+            await staging_service.validate_and_parse(document)
+
+        counted.assert_awaited_once_with(
+            upload_metrics.PARSE_METRIC, 1, {"Outcome": "error"}
+        )
+        timed.assert_not_awaited()
+        staged = await staging_store.get("file-1")
+        assert staged is not None
+        assert staged.parsing_status == models.ParsingStatus.IN_PROGRESS
 
 
 class TestMultiFileUpload:

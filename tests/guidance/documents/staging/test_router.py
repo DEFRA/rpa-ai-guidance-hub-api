@@ -12,7 +12,14 @@ import fastapi.testclient
 import pytest
 
 import app.entrypoints.fastapi
-from app.guidance.documents.staging import models, router, service, store
+from app.common import metrics
+from app.guidance.documents.staging import (
+    models,
+    router,
+    service,
+    store,
+    upload_metrics,
+)
 from tests.fakes import staging_store as staging_store_fake
 from tests.fixtures import cdp_uploader
 
@@ -163,6 +170,85 @@ class TestHandleCallback:
         response = client.post("/guides/staging/callback", json=body)
 
         assert response.status_code == 202
+
+
+def _counted(counted, name: str) -> list[tuple[str, str]]:
+    """The dimension and value of each count under `name`, in order."""
+    return [
+        next(iter(call.args[2].items()))
+        for call in counted.await_args_list
+        if call.args[0] == name
+    ]
+
+
+class TestCallbacksAreCounted:
+    @pytest.fixture
+    def counted(self, mocker):
+        mocker.patch.object(service.StagingService, "validate_and_parse")
+        return mocker.patch.object(metrics, "counter")
+
+    def test_a_file_is_accepted_and_the_same_file_again_is_a_duplicate(
+        self, client, counted
+    ):
+        payload = cdp_uploader.cdp_callback_payload()
+
+        client.post("/guides/staging/callback", json=payload)
+        client.post("/guides/staging/callback", json=payload)
+
+        assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
+            ("Result", "accepted"),
+            ("Result", "duplicate"),
+        ]
+
+    def test_a_callback_with_no_completed_file_is_empty(self, client, counted):
+        payload = cdp_uploader.cdp_callback_payload(
+            cdp_uploader.uploaded_file_entry(file_status="pending")
+        )
+
+        client.post("/guides/staging/callback", json=payload)
+
+        assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
+            ("Result", "empty")
+        ]
+        assert _counted(counted, upload_metrics.REJECTED_METRIC) == []
+
+    @pytest.mark.parametrize("error_code", ["FILE_VIRUS", "FILE_INVALID_TYPE"])
+    def test_a_rejected_file_is_counted_by_its_error_code(
+        self, client, counted, error_code
+    ):
+        payload = cdp_uploader.cdp_callback_payload(
+            cdp_uploader.rejected_file_entry(error_code=error_code),
+            number_of_rejected_files=1,
+        )
+
+        client.post("/guides/staging/callback", json=payload)
+
+        assert _counted(counted, upload_metrics.REJECTED_METRIC) == [
+            ("ErrorCode", error_code)
+        ]
+        assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
+            ("Result", "empty")
+        ]
+
+    def test_a_rejected_file_beside_a_completed_one_is_counted_with_it_accepted(
+        self, client, counted
+    ):
+        payload = cdp_uploader.cdp_callback_payload(
+            [
+                cdp_uploader.rejected_file_entry(file_id="bad"),
+                cdp_uploader.uploaded_file_entry(file_id="good"),
+            ],
+            number_of_rejected_files=1,
+        )
+
+        client.post("/guides/staging/callback", json=payload)
+
+        assert _counted(counted, upload_metrics.REJECTED_METRIC) == [
+            ("ErrorCode", "FILE_VIRUS")
+        ]
+        assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
+            ("Result", "accepted")
+        ]
 
 
 class TestGetStagedDocument:
