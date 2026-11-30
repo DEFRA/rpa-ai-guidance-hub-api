@@ -307,6 +307,48 @@ async def read_links(
     return schemas.GuideLinks.from_models(await links.listed(database, document_id))
 
 
+@router.put("/{document_id}/links/{link_id}/choice")
+async def choose_for_link(
+    document_id: ids.DocumentId,
+    link_id: str,
+    choice: schemas.NewChoice,
+    database: Database,
+) -> schemas.LinkNow:
+    """Send the link, and every other link to its document, or to its folder with its
+    words, in every guide, to the guide chosen. Answers where the link goes now."""
+    try:
+        now = await links.choose(database, document_id, link_id, choice.guide_id)
+    except links.NoSuchLinkError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    except links.NoSuchGuideError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(missing),
+        ) from missing
+    except links.MatchedLinkError as matched:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_409_CONFLICT, detail=str(matched)
+        ) from matched
+    return schemas.LinkNow.from_model(now)
+
+
+@router.delete("/{document_id}/links/{link_id}/choice")
+async def remove_choice_for_link(
+    document_id: ids.DocumentId, link_id: str, database: Database
+) -> schemas.LinkNow:
+    """Send the link, and every other its choice reached, where it went before the
+    choice. Answers where the link goes now."""
+    try:
+        now = await links.remove_choice(database, document_id, link_id)
+    except (links.NoSuchLinkError, links.NoChoiceError) as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    return schemas.LinkNow.from_model(now)
+
+
 @router.get("/{document_id}/links/{link_id}")
 async def read_link(
     document_id: ids.DocumentId, link_id: str, database: Database

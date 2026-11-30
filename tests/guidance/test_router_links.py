@@ -142,6 +142,7 @@ class TestALinkToAWordDocument:
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
                 "goesTo": None,
+                "matched": None,
                 "reach": {"links": 1, "guides": 1},
             },
         )
@@ -169,6 +170,11 @@ class TestALinkToAWordDocument:
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
                 "goesTo": {
+                    "guideId": str(form_guide.document_id),
+                    "title": "Fill in the claim form",
+                    "because": "source-link",
+                },
+                "matched": {
                     "guideId": str(form_guide.document_id),
                     "title": "Fill in the claim form",
                     "because": "source-link",
@@ -231,6 +237,7 @@ class TestAChoiceForALink:
                 "link": FOLDER,
                 "fileName": "General",
                 "goesTo": None,
+                "matched": None,
                 "reach": {"links": 2, "guides": 2},
             },
         )
@@ -436,6 +443,145 @@ class TestAMaintainersChoice:
             f"/guides/{chosen.document_id}",
             FOLDER,
         ]
+
+
+def _form_of(linking: models.Version) -> str:
+    """The address of the form's link in `linking`'s guide."""
+    return f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+
+
+class TestMakingAChoice:
+    async def test_sends_the_link_to_the_guide_chosen_and_answers_where_it_goes(
+        self, client, database
+    ):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+
+        response = await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(chosen.document_id)}
+        )
+
+        assert (response.status_code, response.json().get("goesTo")) == (
+            200,
+            {
+                "guideId": str(chosen.document_id),
+                "title": "Fill in the claim form",
+                "because": "choice",
+            },
+        )
+
+    async def test_again_sends_it_to_the_guide_chosen_last(self, client, database):
+        first = await _guide(database, "Fill in the claim form")
+        last = await _guide(database, "Fill in the new claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(first.document_id)}
+        )
+
+        response = await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(last.document_id)}
+        )
+
+        assert response.json()["goesTo"]["guideId"] == str(last.document_id)
+
+    async def test_is_refused_for_a_link_a_guide_came_from_with_no_choice_made(
+        self, client, database
+    ):
+        await _guide(
+            database,
+            "The form's own guide",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+
+        response = await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(chosen.document_id)}
+        )
+
+        assert (response.status_code, response.json()) == (
+            409,
+            {"detail": "A guide in the hub came from this link's document"},
+        )
+
+    async def test_is_refused_for_a_guide_not_in_the_hub(self, client, database):
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        missing = ids.new_document_id()
+
+        response = await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(missing)}
+        )
+
+        assert (response.status_code, response.json()) == (
+            422,
+            {"detail": f"No guide {missing}"},
+        )
+
+    async def test_is_refused_for_a_link_the_guide_does_not_have(
+        self, client, database
+    ):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        link_id = f"{linking.id}.1"
+
+        response = await client.put(
+            f"/guides/{linking.document_id}/links/{link_id}/choice",
+            json={"guideId": str(chosen.document_id)},
+        )
+
+        assert (response.status_code, response.json()) == (
+            404,
+            {"detail": f"Guide {linking.document_id} has no link {link_id}"},
+        )
+
+
+class TestAChoiceMadeBeforeAGuideCameFromTheDocument:
+    async def test_stays_first_and_says_where_the_link_would_go_without_it(
+        self, client, database
+    ):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(chosen.document_id)}
+        )
+        form_guide = await _guide(
+            database,
+            "The form's own guide",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+
+        body = (await client.get(_form_of(linking))).json()
+
+        assert (body["goesTo"]["guideId"], body["matched"]["guideId"]) == (
+            str(chosen.document_id),
+            str(form_guide.document_id),
+        )
+
+
+class TestRemovingAChoice:
+    async def test_sends_the_link_where_it_went_without_it(self, client, database):
+        chosen = await _guide(database, "Fill in the claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(chosen.document_id)}
+        )
+
+        response = await client.delete(f"{_form_of(linking)}/choice")
+
+        assert (response.status_code, response.json().get("goesTo", "missing")) == (
+            200,
+            None,
+        )
+
+    async def test_not_made_is_not_found(self, client, database):
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+
+        response = await client.delete(f"{_form_of(linking)}/choice")
+
+        assert (response.status_code, response.json()) == (
+            404,
+            {"detail": "No guide is chosen for this link"},
+        )
 
 
 class TestALinkTheGuideDoesNotHave:
