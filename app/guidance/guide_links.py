@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 import pymongo.errors
@@ -41,6 +42,12 @@ _LINKS = "links"
 _CANONICAL_LINK = "canonicalLink"
 
 KEPT = (*link_targets.NAMING_A_DOCUMENT, link_targets.Kind.FOLDER)
+
+# Every dash a link's words may hold, as the hyphen they are read as.
+_DASHES = str.maketrans(
+    dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")
+)
+_DOCX = ".docx"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,6 +72,10 @@ class GuideLink:
         """Its version and its place there, so that a page opened on an earlier
         version finds no link rather than another one."""
         return f"{self.version_id}.{self.position}"
+
+    @property
+    def kind(self) -> link_targets.Kind:
+        return link_targets.target_of(self.source_link).kind
 
     def to_entry(self) -> dict[str, Any]:
         """The link in its guide's record, which holds its guide and version."""
@@ -240,3 +251,38 @@ async def links_to(
         for entry in record[_LINKS]
         if entry[_CANONICAL_LINK] == canonical_link
     ]
+
+
+async def alike(
+    database: pymongo.asynchronous.database.AsyncDatabase, link: GuideLink
+) -> list[GuideLink]:
+    """Every link, in the guides' latest versions, that a choice for `link` reaches: each
+    link to its document; for a folder, which holds many documents, each link to it
+    whose words, evened out, are its own, as the words name the document meant."""
+    found = await links_to(database, link.canonical_link)
+    if link.kind is not link_targets.Kind.FOLDER:
+        return found
+
+    words = evened_words(link.text)
+    return [each for each in found if evened_words(each.text) == words]
+
+
+def evened_words(text: str) -> str:
+    """A link's words, the same for two links that differ only in case, spacing, the
+    kind of dash, punctuation at either end, or a `.docx` ending."""
+    words = " ".join(text.translate(_DASHES).casefold().split())
+    return _trimmed(_trimmed(words).removesuffix(_DOCX))
+
+
+def _trimmed(words: str) -> str:
+    """`words` without the punctuation and spaces at either end."""
+    start, end = 0, len(words)
+    while start < end and _is_trimmed(words[start]):
+        start += 1
+    while end > start and _is_trimmed(words[end - 1]):
+        end -= 1
+    return words[start:end]
+
+
+def _is_trimmed(character: str) -> bool:
+    return character.isspace() or unicodedata.category(character).startswith("P")

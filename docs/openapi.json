@@ -384,7 +384,7 @@
       },
       "JsonValue": {},
       "LinkNow": {
-        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), the guide in the hub\nit goes to instead of the document, if any, and every link to that document.",
+        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), the guide in the hub\nit goes to instead of the document, if any, and how far a choice for it would\nreach.",
         "properties": {
           "fileName": {
             "anyOf": [
@@ -415,7 +415,7 @@
             "title": "Link",
             "type": "string"
           },
-          "sameDocument": {
+          "reach": {
             "$ref": "#/components/schemas/Reach"
           },
           "text": {
@@ -429,7 +429,7 @@
           "link",
           "fileName",
           "goesTo",
-          "sameDocument"
+          "reach"
         ],
         "title": "LinkNow",
         "type": "object"

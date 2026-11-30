@@ -255,3 +255,40 @@ async def _uses_of_the_canonical_link_index(database) -> int:
             return index["accesses"]["ops"]
     message = "No index on links.canonicalLink"
     raise AssertionError(message)
+
+
+class TestALinksWords:
+    """Two links to one folder that mean one document, whatever their words' form."""
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            pytest.param("claim checks guide", id="in another case"),
+            pytest.param(" Claim  Checks\nGuide ", id="spaced another way"),
+            pytest.param("Claim Checks Guide,", id="with a comma after"),
+            pytest.param("‘Claim Checks Guide’", id="in quotation marks"),
+            pytest.param("Claim Checks Guide.docx", id="with the file's ending"),
+            pytest.param("Claim Checks Guide.docx.", id="with the ending and a stop"),
+        ],
+    )
+    def test_are_evened_out(self, words):
+        assert guide_links.evened_words(words) == guide_links.evened_words(
+            "Claim Checks Guide"
+        )
+
+    @pytest.mark.parametrize("dash", ["\u2013", "\u2014", "\u2212"])
+    def test_take_any_dash_as_a_hyphen(self, dash):
+        assert guide_links.evened_words(f"Claim {dash} Checks") == "claim - checks"
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            pytest.param("Claim Checks Guide 2", id="with a word more"),
+            pytest.param("Claim - Checks Guide", id="with a dash between words"),
+            pytest.param("Claim Checks.docx Guide", id="with the ending inside"),
+        ],
+    )
+    def test_differ_where_the_words_differ(self, words):
+        assert guide_links.evened_words(words) != guide_links.evened_words(
+            "Claim Checks Guide"
+        )

@@ -33,8 +33,8 @@ class LinkedGuide:
 
 @dataclasses.dataclass(frozen=True)
 class Reach:
-    """How many links, in how many guides, go to one document: what a choice for any
-    one of them changes."""
+    """How many links, in how many guides, a choice for one of them changes
+    (`guide_links.alike`)."""
 
     links: int
     guides: int
@@ -42,12 +42,12 @@ class Reach:
 
 @dataclasses.dataclass(frozen=True)
 class LinkNow:
-    """A link, the guide it goes to instead of its document, if any, and every link to
-    the same document."""
+    """A link, the guide it goes to instead of its document, if any, and how far a
+    choice for it would reach."""
 
     link: guide_links.GuideLink
     goes_to: LinkedGuide | None
-    same_document: Reach
+    reach: Reach
 
 
 async def find(
@@ -65,10 +65,10 @@ async def find(
         message = f"Guide {guide_id} has no link {link_id}"
         raise NoSuchLinkError(message)
 
-    alike = await guide_links.links_to(database, link.canonical_link)
-    same_document = Reach(len(alike), len({each.guide_id for each in alike}))
+    alike = await guide_links.alike(database, link)
+    reach = Reach(len(alike), len({each.guide_id for each in alike}))
 
-    return LinkNow(link, await _linked_guide(database, link), same_document)
+    return LinkNow(link, await _linked_guide(database, link), reach)
 
 
 async def _linked_guide(

@@ -41,6 +41,15 @@ FORM_BY_PATH = (
 )
 RULES = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/Rules.docx?d=w2"
 
+# A folder of guides, by a view of its library and by its sharing link.
+FOLDER = (
+    "https://example.sharepoint.com/teams/Team1234/Claims/Forms/AllItems.aspx"
+    "?id=%2Fteams%2FTeam1234%2FClaims%2FGeneral&viewid=00000000%2D0000"
+)
+FOLDER_SHARED = (
+    "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/General?csf=1"
+)
+
 
 @pytest.fixture(autouse=True)
 async def database(mongo_database):
@@ -117,7 +126,7 @@ class TestALinkToAWordDocument:
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
                 "goesTo": None,
-                "sameDocument": {"links": 1, "guides": 1},
+                "reach": {"links": 1, "guides": 1},
             },
         )
 
@@ -147,7 +156,7 @@ class TestALinkToAWordDocument:
                     "title": "Fill in the claim form",
                     "because": "source-link",
                 },
-                "sameDocument": {"links": 1, "guides": 1},
+                "reach": {"links": 1, "guides": 1},
             },
         )
 
@@ -172,7 +181,41 @@ class TestAChoiceForALink:
             f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
         )
 
-        assert response.json().get("sameDocument") == {"links": 3, "guides": 2}
+        assert response.json().get("reach") == {"links": 3, "guides": 2}
+
+    async def test_for_a_folder_link_would_change_the_links_there_with_its_words(
+        self, client, database
+    ):
+        """A folder holds many guides: a link's words name the one it means."""
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=(
+                f"Use the [Claim Checks Guide]({FOLDER}), "
+                f"then the [Reductions Guide]({FOLDER}).\n"
+            ),
+        )
+        await _guide(
+            database,
+            "Payments guide",
+            markdown=f"See the [claim checks  guide.]({FOLDER_SHARED})\n",
+        )
+
+        response = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.1"
+        )
+
+        assert (response.status_code, response.json()) == (
+            200,
+            {
+                "id": f"{linking.id}.1",
+                "text": "Claim Checks Guide",
+                "link": FOLDER,
+                "fileName": "General",
+                "goesTo": None,
+                "reach": {"links": 2, "guides": 2},
+            },
+        )
 
 
 class TestALinkTheGuideDoesNotHave:
