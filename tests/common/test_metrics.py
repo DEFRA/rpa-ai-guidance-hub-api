@@ -1,6 +1,3 @@
-"""Metrics for CDP: what each call hands the EMF library, that they can be switched
-off, and that a metric that cannot be sent never fails the caller."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +24,6 @@ def enabled(mocker) -> None:
 
 @pytest.fixture
 def metrics_logger(mocker):
-    """The EMF logger each metric is made with, in place of the library's."""
     made = mocker.MagicMock()
     mocker.patch.object(
         metrics_logger_factory, "create_metrics_logger", return_value=made
@@ -64,7 +60,6 @@ class TestEmittingAMetric:
         metrics_logger.set_dimensions.assert_called_once_with({"Tier": "FAST"})
 
     async def test_without_dimensions_has_none(self, metrics_logger):
-        """Not even the library's defaults, as `@defra/cdp-metrics` does."""
         await metrics.counter("GuidesSaved")
 
         metrics_logger.set_dimensions.assert_called_once_with({})

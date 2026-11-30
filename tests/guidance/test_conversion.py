@@ -100,13 +100,11 @@ def converts(mocker, job):
 
 @pytest.fixture
 def counted(mocker):
-    """The counters the save emits, so each case can see which it counted."""
     return mocker.patch.object(metrics, "counter")
 
 
 @pytest.fixture
 def timed(mocker):
-    """The durations the save emits: `metrics.timer` sends each through `millis`."""
     return mocker.patch.object(metrics, "millis")
 
 

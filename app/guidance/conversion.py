@@ -59,11 +59,8 @@ _UNFIXABLE = (
 )
 
 
-# How long saving an upload takes, whether it succeeds or fails.
 SAVE_DURATION_METRIC = "GuideSaveDuration"
 SAVED_METRIC = "GuidesSaved"
-# With an ``Outcome``: ``unfixable``, or a failure retrying may fix, ``retrying``,
-# until its ``final`` delivery.
 SAVE_FAILED_METRIC = "GuideSaveFailed"
 
 
@@ -163,15 +160,19 @@ class ConversionHandler:
                 await guide_links.keep_stored(self._database, version, self._s3)
                 await self._give_to_search(job, document)
                 await self._staging.promote(job.file_id)
+
             except _UNFIXABLE as unfixable:
                 logger.warning("Could not save file %s: %s", job.file_id, unfixable)
                 await self._staging.fail_saving(job.file_id, str(unfixable))
                 await _count_failure("unfixable")
+
             except Exception as failure:
                 if last_delivery:
                     await self._staging.fail_saving(job.file_id, str(failure))
+
                 await _count_failure("final" if last_delivery else "retrying")
                 raise
+
             else:
                 await metrics.counter(SAVED_METRIC)
 
