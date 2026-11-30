@@ -19,7 +19,15 @@ from fastapi.concurrency import run_in_threadpool
 
 from app import config
 from app.common import mongo, s3, tracing
-from app.guidance import conversion, ids, linked_guides, records, schemas, service
+from app.guidance import (
+    conversion,
+    ids,
+    linked_guides,
+    links,
+    records,
+    schemas,
+    service,
+)
 from app.guidance.documents import store
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
@@ -288,6 +296,20 @@ async def read_document(
 ) -> schemas.Document:
     """One document: what it is, and every version of it there has been."""
     return await _answered(database, document_id)
+
+
+@router.get("/{document_id}/links/{link_id}")
+async def read_link(
+    document_id: ids.DocumentId, link_id: str, database: Database
+) -> schemas.LinkNow:
+    """A link to a document in the guide's latest version, and where it goes now."""
+    try:
+        now = await links.find(database, document_id, link_id)
+    except links.NoSuchLinkError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    return schemas.LinkNow.from_model(now)
 
 
 @router.get(

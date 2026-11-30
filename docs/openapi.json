@@ -26,6 +26,14 @@
         "title": "AddOperation",
         "type": "object"
       },
+      "Because": {
+        "description": "Why a link goes to a guide in the hub.",
+        "enum": [
+          "source-link"
+        ],
+        "title": "Because",
+        "type": "string"
+      },
       "BookmarkedGuides": {
         "description": "The guides bookmarked to the user's cases, each once, as `GET /guides` lists\nthem, and each filter's values among them with their counts.",
         "properties": {
@@ -375,6 +383,84 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LinkNow": {
+        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), and the guide in the\nhub it goes to instead of the document, if any.",
+        "properties": {
+          "fileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "goesTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "link",
+          "fileName",
+          "goesTo"
+        ],
+        "title": "LinkNow",
+        "type": "object"
+      },
+      "LinkedGuide": {
+        "description": "The guide in the hub that a link goes to, and why.",
+        "properties": {
+          "because": {
+            "$ref": "#/components/schemas/Because"
+          },
+          "guideId": {
+            "format": "uuid",
+            "title": "Guideid",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "guideId",
+          "title",
+          "because"
+        ],
+        "title": "LinkedGuide",
+        "type": "object"
+      },
       "Match": {
         "description": "Where the words match in a text, from `start` up to `end`, and the words there\nas the text has them.",
         "properties": {
@@ -2201,6 +2287,64 @@
           }
         ],
         "summary": "Read Content",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links/{link_id}": {
+      "get": {
+        "description": "A link to a document in the guide's latest version, and where it goes now.",
+        "operationId": "read_link_guides__document_id__links__link_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Link",
         "tags": [
           "guides"
         ]

@@ -58,6 +58,12 @@ class GuideLink:
     canonical_link: str
     file_name: str | None
 
+    @property
+    def id(self) -> str:
+        """Its version and its place there, so that a page opened on an earlier
+        version finds no link rather than another one."""
+        return f"{self.version_id}.{self.position}"
+
     def to_entry(self) -> dict[str, Any]:
         """The link in its guide's record, which holds its guide and version."""
         return {
@@ -190,6 +196,18 @@ async def links_of(
     if record is None:
         return []
     return [GuideLink.from_entry(record, entry) for entry in record[_LINKS]]
+
+
+async def find(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    guide_id: ids.DocumentId,
+    link_id: str,
+) -> GuideLink | None:
+    """The guide's link `link_id`, in its latest version; None where it has none."""
+    for link in await links_of(database, guide_id):
+        if link.id == link_id:
+            return link
+    return None
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)

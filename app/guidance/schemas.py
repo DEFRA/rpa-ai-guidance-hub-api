@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 import pydantic
 
-from app.guidance import ids, models, source_links
+from app.guidance import ids, links, models, source_links
 
 # The digits a version number is written in: ASCII only, where `str.isdigit` would
 # also take superscripts and other scripts' digits.
@@ -323,6 +323,41 @@ class DocumentPage(pydantic.BaseModel):
             items=[DocumentSummary.from_model(item) for item in page.items],
             nextCursor=page.next_cursor,
             counts=counts_from_model(page.counts),
+        )
+
+
+class LinkedGuide(pydantic.BaseModel):
+    """The guide in the hub that a link goes to, and why."""
+
+    guide_id: ids.DocumentId = pydantic.Field(alias="guideId")
+    title: str | None
+    because: links.Because
+
+
+class LinkNow(pydantic.BaseModel):
+    """A link in a guide's latest version that names a document: its words, the link
+    as written, the file it names (none for a Document ID link), and the guide in the
+    hub it goes to instead of the document, if any."""
+
+    id: str
+    text: str
+    link: str
+    file_name: str | None = pydantic.Field(alias="fileName")
+    goes_to: LinkedGuide | None = pydantic.Field(alias="goesTo")
+
+    @classmethod
+    def from_model(cls, now: links.LinkNow) -> LinkNow:
+        goes_to = now.goes_to
+        return cls(
+            id=now.link.id,
+            text=now.link.text,
+            link=now.link.source_link,
+            fileName=now.link.file_name,
+            goesTo=None
+            if goes_to is None
+            else LinkedGuide(
+                guideId=goes_to.id, title=goes_to.title, because=goes_to.because
+            ),
         )
 
 
