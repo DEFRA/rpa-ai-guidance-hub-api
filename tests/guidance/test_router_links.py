@@ -255,6 +255,28 @@ class TestAGuidesLinks:
 
         assert (response.status_code, response.json()) == (200, {"items": []})
 
+    async def test_for_a_folder_link_with_no_words_would_change_those_with_its_picture(
+        self, client, database
+    ):
+        """A link that holds only a picture means what its picture shows."""
+        checks, reductions = "../assets/0a1b2c.png", "../assets/9f8e7d.png"
+        linking = await _guide(
+            database,
+            "Claims guide",
+            markdown=f"See [![]({checks})]({FOLDER}) and [![]({reductions})]({FOLDER}).\n",
+        )
+        await _guide(
+            database,
+            "Payments guide",
+            markdown=f"See [![]({checks})]({FOLDER_SHARED}).\n",
+        )
+
+        response = await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.1"
+        )
+
+        assert response.json().get("reach") == {"links": 2, "guides": 2}
+
 
 class TestALinkTheGuideDoesNotHave:
     @pytest.mark.parametrize(

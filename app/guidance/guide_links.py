@@ -55,7 +55,8 @@ class GuideLink:
     """One link to a document or a folder in a guide's latest version: where it is
     (its place among all the guide's links; its section's id, None before the first
     section, and its order there), its words, the link as written, its canonical link
-    and the file or folder it names, None for a Document ID link that names none."""
+    and the file or folder it names, None for a Document ID link that names none; and
+    the address of the first picture it holds, if any."""
 
     guide_id: ids.DocumentId
     version_id: ids.VersionId
@@ -66,6 +67,7 @@ class GuideLink:
     source_link: str
     canonical_link: str
     file_name: str | None
+    picture: str | None = None
 
     @property
     def id(self) -> str:
@@ -87,6 +89,7 @@ class GuideLink:
             "sourceLink": self.source_link,
             _CANONICAL_LINK: self.canonical_link,
             "fileName": self.file_name,
+            "picture": self.picture,
         }
 
     @classmethod
@@ -103,6 +106,8 @@ class GuideLink:
             source_link=entry["sourceLink"],
             canonical_link=entry[_CANONICAL_LINK],
             file_name=entry["fileName"],
+            # A record kept before pictures were read holds none.
+            picture=entry.get("picture"),
         )
 
 
@@ -129,6 +134,7 @@ def links_in(
                 source_link=link.destination,
                 canonical_link=str(target.canonical_link),
                 file_name=target.file_name,
+                picture=link.picture,
             )
         )
     return found
@@ -258,13 +264,20 @@ async def alike(
 ) -> list[GuideLink]:
     """Every link, in the guides' latest versions, that a choice for `link` reaches: each
     link to its document; for a folder, which holds many documents, each link to it
-    whose words, evened out, are its own, as the words name the document meant."""
+    whose words, evened out, are its own, as the words name the document meant: for a
+    link with no words, the picture it holds."""
     found = await links_to(database, link.canonical_link)
     if link.kind is not link_targets.Kind.FOLDER:
         return found
 
-    words = evened_words(link.text)
-    return [each for each in found if evened_words(each.text) == words]
+    meaning = _meaning(link)
+    return [each for each in found if _meaning(each) == meaning]
+
+
+def _meaning(link: GuideLink) -> str | None:
+    """What says which document in a folder a link means: its evened words, or, where
+    it has none, the address of the picture it holds."""
+    return evened_words(link.text) or link.picture
 
 
 def evened_words(text: str) -> str:

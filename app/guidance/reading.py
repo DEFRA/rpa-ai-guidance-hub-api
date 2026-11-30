@@ -69,12 +69,14 @@ def sections_of(markdown: str) -> list[SectionText]:
 @dataclasses.dataclass(frozen=True)
 class Link:
     """A link in a guide: its section's anchor (None before the first section), its
-    order there counting from 1, its words, and where it goes, as written."""
+    order there counting from 1, its words, where it goes, as written, and the address
+    of the first picture it holds, if any."""
 
     section: str | None
     order: int
     text: str
     destination: str
+    picture: str | None = None
 
 
 def links_of(markdown: str) -> list[Link]:
@@ -88,16 +90,19 @@ def links_of(markdown: str) -> list[Link]:
     for at, token in enumerate(tokens):
         if _starts_section(token):
             section = _numbered(_as_named(tokens[at + 1]), seen)
-        for destination, text in _links_in(token.children or []):
+        for destination, text, picture in _links_in(token.children or []):
             counts[section] = counts.get(section, 0) + 1
-            links.append(Link(section, counts[section], text, destination))
+            links.append(Link(section, counts[section], text, destination, picture))
 
     return links
 
 
-def _links_in(children: list[md_token.Token]) -> list[tuple[str, str]]:
-    """Each link in a run of inline tokens: where it goes, and its words."""
-    found: list[tuple[str, str]] = []
+def _links_in(
+    children: list[md_token.Token],
+) -> list[tuple[str, str, str | None]]:
+    """Each link in a run of inline tokens: where it goes, its words, and the address
+    of the first picture it holds."""
+    found: list[tuple[str, str, str | None]] = []
     for at, child in enumerate(children):
         if child.type == "link_open":
             close = next(
@@ -105,8 +110,18 @@ def _links_in(children: list[md_token.Token]) -> list[tuple[str, str]]:
                 for end in range(at + 1, len(children))
                 if children[end].type == "link_close"
             )
-            words = "".join(_words(token) for token in children[at + 1 : close])
-            found.append((str(child.attrGet("href")), " ".join(words.split())))
+            inside = children[at + 1 : close]
+            words = "".join(_words(token) for token in inside)
+            pictures = [
+                str(token.attrGet("src")) for token in inside if token.type == "image"
+            ]
+            found.append(
+                (
+                    str(child.attrGet("href")),
+                    " ".join(words.split()),
+                    pictures[0] if pictures else None,
+                )
+            )
     return found
 
 
