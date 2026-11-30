@@ -557,6 +557,29 @@ class TestAChoiceMadeBeforeAGuideCameFromTheDocument:
             str(form_guide.document_id),
         )
 
+    async def test_can_still_be_changed(self, client, database):
+        """Only a link with no choice yet keeps the guide its document came to be."""
+        first = await _guide(database, "Fill in the claim form")
+        last = await _guide(database, "Fill in the new claim form")
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(first.document_id)}
+        )
+        await _guide(
+            database,
+            "The form's own guide",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+
+        response = await client.put(
+            f"{_form_of(linking)}/choice", json={"guideId": str(last.document_id)}
+        )
+
+        assert (response.status_code, response.json()["goesTo"]["guideId"]) == (
+            200,
+            str(last.document_id),
+        )
+
 
 class TestRemovingAChoice:
     async def test_sends_the_link_where_it_went_without_it(self, client, database):
