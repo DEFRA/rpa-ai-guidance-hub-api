@@ -13,7 +13,7 @@ import httpx2
 import pytest
 
 from app.common import mongo
-from app.entrypoints.fastapi import app
+from app.entrypoints import fastapi
 from app.guidance import guide_links, ids, models, records, source_links
 
 FORM = (
@@ -59,14 +59,14 @@ async def database(mongo_database):
     await guide_links.ensure_indexes(mongo_database)
     for collection in (records.DOCUMENTS, records.VERSIONS, guide_links.GUIDE_LINKS):
         await mongo_database[collection].delete_many({})
-    app.dependency_overrides[mongo.get_db] = lambda: mongo_database
+    fastapi.app.dependency_overrides[mongo.get_db] = lambda: mongo_database
     yield mongo_database
-    app.dependency_overrides.pop(mongo.get_db, None)
+    fastapi.app.dependency_overrides.pop(mongo.get_db, None)
 
 
 @pytest.fixture
 async def client():
-    transport = httpx2.ASGITransport(app=app)
+    transport = httpx2.ASGITransport(app=fastapi.app)
     async with httpx2.AsyncClient(
         transport=transport, base_url="http://test"
     ) as http_client:
