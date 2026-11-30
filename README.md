@@ -452,9 +452,55 @@ All routes except `/health`, `/health/sqs-worker/status` and the generated docs 
 
 ## Custom Cloudwatch Metrics
 
-Uses the [aws embedded metrics library](https://github.com/awslabs/aws-embedded-metrics-python). An example can be found in `metrics.py`
+`app/common/metrics.py` sends metrics through the
+[aws embedded metrics library](https://github.com/awslabs/aws-embedded-metrics-python) in
+the Embedded Metric Format (EMF).
 
-In order to make this library work in the environments, the environment variable `AWS_EMF_ENVIRONMENT=local` is set in the app config. This tells the library to use the local cloudwatch agent that has been configured in CDP, and uses the environment variables set up in CDP `AWS_EMF_AGENT_ENDPOINT`, `AWS_EMF_LOG_GROUP_NAME`, `AWS_EMF_LOG_STREAM_NAME`, `AWS_EMF_NAMESPACE`, `AWS_EMF_SERVICE_NAME`
+**The calls**
+
+The helper has the same calls as the UI's `@defra/cdp-metrics`, so the services'
+metrics have the same shape:
+
+```python
+from app.common import metrics
+
+await metrics.counter("GuidesSaved")
+await metrics.millis("SomeDuration", 120, {"Kind": "title"})
+await metrics.gauge("SomeLevel", 3)
+async with metrics.timer("GuideSaveDuration"):
+    ...
+```
+
+**How it behaves**
+
+- **`ENABLE_METRICS` gates it.** When it is off, nothing is sent.
+- **It never raises.** A metric that can't be sent is logged as a warning and dropped.
+- **Dimensions:** the ones you pass replace the library's defaults. Keep their values
+  few and fixed: never a term, user, guide, file or session id.
+
+**Where metrics go**
+
+The library's own `AWS_EMF_*` variables decide this, and CDP sets them:
+
+- `AWS_EMF_ENVIRONMENT=local` writes EMF lines to stdout. Use this to see metrics when
+  running locally.
+- Otherwise metrics go over TCP to the CloudWatch agent at `AWS_EMF_AGENT_ENDPOINT`. The
+  helper flushes in a worker thread so a slow agent doesn't hold up the event loop.
+- `AWS_EMF_NAMESPACE`, `AWS_EMF_LOG_GROUP_NAME`, `AWS_EMF_LOG_STREAM_NAME` and
+  `AWS_EMF_SERVICE_NAME` are also read from the environment.
+
+**Metrics the service sends**
+
+Search times and counts its own searches, and CDP alerts on the API's 5xx responses
+(search failing reaches the UI as a 503), so the API sends only what neither of
+them can see:
+
+| Metric | Unit | Dimensions | When |
+|---|---|---|---|
+| `GuideSaveDuration` | Milliseconds | — | Each attempt to save an upload off the queue, whether it succeeds or fails |
+| `GuidesSaved` | Count | — | An upload saved, and handed to search |
+| `GuideSaveFailed` | Count | `Outcome`: `unfixable`, `retrying` or `final` | A save failed. `unfixable` is a failure that retrying can't fix, including search refusing the version. `final` is the last delivery, before the message goes to the dead-letter queue |
+| `MongoTimeouts` | Count | `Tier`: `FAST`, `STANDARD`, `HEAVY` or `OTHER` | A MongoDB operation hit its client-side timeout |
 
 ## Pipelines
 

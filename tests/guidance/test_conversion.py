@@ -18,7 +18,7 @@ import pydantic
 import pytest
 
 from app.background import consumer, sqs
-from app.common import tracing
+from app.common import metrics, tracing
 from app.guidance import (
     conversion,
     guide_links,
@@ -99,6 +99,18 @@ def converts(mocker, job):
 
 
 @pytest.fixture
+def counted(mocker):
+    """The counters the save emits, so each case can see which it counted."""
+    return mocker.patch.object(metrics, "counter")
+
+
+@pytest.fixture
+def timed(mocker):
+    """The durations the save emits: `metrics.timer` sends each through `millis`."""
+    return mocker.patch.object(metrics, "millis")
+
+
+@pytest.fixture
 def search() -> fake_search_index.InMemorySearchIndex:
     return fake_search_index.InMemorySearchIndex()
 
@@ -165,6 +177,15 @@ class TestConvertingAnUpload:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "complete"
         assert staged.promoted_at is not None
+
+    @pytest.mark.usefixtures("converts")
+    async def test_counts_the_save_and_times_it(self, handler, body, counted, timed):
+        await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(conversion.SAVED_METRIC)
+        [(name, milliseconds, dimensions)] = [c.args for c in timed.await_args_list]
+        assert (name, dimensions) == (conversion.SAVE_DURATION_METRIC, None)
+        assert milliseconds >= 0
 
     async def test_records_each_step_of_the_save_as_it_happens(
         self, handler, body, job, staging, converts
@@ -658,6 +679,17 @@ class TestAFailureRetryingCannotFix:
         assert staged.saving_status == "failed"
         assert staged.save_error == "422 no guide title"
 
+    @pytest.mark.usefixtures("converts")
+    async def test_is_counted_as_unfixable(self, handler, body, search, counted, timed):
+        search.failure = search_service.IndexRefusedError("422 no guide title")
+
+        await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(
+            conversion.SAVE_FAILED_METRIC, 1, {"Outcome": "unfixable"}
+        )
+        timed.assert_awaited_once()
+
 
 class TestAnyOtherFailure:
     """Raised, so the consumer leaves the message for SQS to deliver again."""
@@ -700,6 +732,24 @@ class TestAnyOtherFailure:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert staged.save_error == "database unavailable"
+
+    @pytest.mark.parametrize(
+        ("last_delivery", "outcome"),
+        [(False, "retrying"), (True, "final")],
+        ids=["retrying", "final"],
+    )
+    async def test_is_counted_by_whether_another_delivery_follows(
+        self, handler, body, converts, counted, timed, last_delivery, outcome
+    ):
+        converts.side_effect = RuntimeError("database unavailable")
+
+        with pytest.raises(RuntimeError):
+            await handler(body, last_delivery=last_delivery)
+
+        counted.assert_awaited_once_with(
+            conversion.SAVE_FAILED_METRIC, 1, {"Outcome": outcome}
+        )
+        timed.assert_awaited_once()
 
     @pytest.mark.parametrize("not_a_job", ["not json", '{"fileId": "f-1"}'])
     async def test_includes_a_message_that_is_not_a_job(self, handler, not_a_job):

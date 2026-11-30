@@ -15,7 +15,7 @@ from typing import Any
 import pymongo
 import pytest
 
-from app.common import mongo_timeouts
+from app.common import metrics, mongo_timeouts
 
 _TIERS = {
     "FAST": mongo_timeouts.FAST,
@@ -91,6 +91,54 @@ async def test_non_timeout_error_is_not_translated(mocker):
         await op()
 
     assert captured["seconds"] == mongo_timeouts.FAST
+
+
+@pytest.mark.parametrize(("tier", "seconds"), _TIERS.items(), ids=_TIERS.keys())
+async def test_a_timeout_is_counted_by_its_tier(tier, seconds, mocker):
+    _record_timeout(mocker)
+    counted = mocker.patch.object(metrics, "counter")
+
+    @mongo_timeouts.mongo(seconds)
+    async def op() -> None:
+        message = "the server would not reply in time"
+        raise _DriverTimeout(message)
+
+    with pytest.raises(mongo_timeouts.MongoTimeoutError):
+        await op()
+
+    counted.assert_awaited_once_with(mongo_timeouts.TIMEOUTS_METRIC, 1, {"Tier": tier})
+
+
+async def test_a_timeout_outside_the_tiers_is_counted_as_other(mocker):
+    _record_timeout(mocker)
+    counted = mocker.patch.object(metrics, "counter")
+
+    @mongo_timeouts.mongo(0.25)
+    async def op() -> None:
+        message = "the server would not reply in time"
+        raise _DriverTimeout(message)
+
+    with pytest.raises(mongo_timeouts.MongoTimeoutError):
+        await op()
+
+    counted.assert_awaited_once_with(
+        mongo_timeouts.TIMEOUTS_METRIC, 1, {"Tier": "OTHER"}
+    )
+
+
+async def test_a_non_timeout_error_is_not_counted(mocker):
+    _record_timeout(mocker)
+    counted = mocker.patch.object(metrics, "counter")
+
+    @mongo_timeouts.mongo(mongo_timeouts.FAST)
+    async def op() -> None:
+        message = "already there"
+        raise pymongo.errors.DuplicateKeyError(message)
+
+    with pytest.raises(pymongo.errors.DuplicateKeyError):
+        await op()
+
+    counted.assert_not_awaited()
 
 
 async def test_timeout_is_logged_with_ecs_extras(mocker, caplog):

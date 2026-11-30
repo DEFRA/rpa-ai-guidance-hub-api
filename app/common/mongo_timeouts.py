@@ -31,6 +31,8 @@ import fastapi.responses
 import pymongo
 import pymongo.errors
 
+from app.common import metrics
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -67,6 +69,18 @@ FAST: float = _env_seconds("FAST", 2.0)
 STANDARD: float = _env_seconds("STANDARD", 5.0)
 # Aggregations, ``update_many``/``delete_many``, ``bulk_write``, exports.
 HEAVY: float = _env_seconds("HEAVY", 30.0)
+
+# Counted with a ``Tier`` dimension each time an operation times out.
+TIMEOUTS_METRIC = "MongoTimeouts"
+
+
+def _tier(timeout: float) -> str:
+    """The tier's name for a timeout, as a metric dimension. The first that matches,
+    as tiers configured to the same seconds cannot be told apart."""
+    tiers = {"FAST": FAST, "STANDARD": STANDARD, "HEAVY": HEAVY}
+    return next(
+        (name for name, seconds in tiers.items() if seconds == timeout), "OTHER"
+    )
 
 
 class MongoTimeoutError(RuntimeError):
@@ -120,6 +134,10 @@ def mongo[F: Callable[..., Awaitable[Any]]](timeout: float) -> Callable[[F], F]:
                 try:
                     return await func(*args, **kwargs)
                 except pymongo.errors.PyMongoError as error:
+                    if error.timeout:
+                        await metrics.counter(
+                            TIMEOUTS_METRIC, 1, {"Tier": _tier(timeout)}
+                        )
                     _raise_if_timeout(error, operation, timeout)
 
         return cast("F", timed)

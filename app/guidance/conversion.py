@@ -23,7 +23,7 @@ import anyio.from_thread
 import fastapi.concurrency
 import pydantic
 
-from app.common import tracing
+from app.common import metrics, tracing
 from app.guidance import (
     guide_links,
     ids,
@@ -57,6 +57,18 @@ _UNFIXABLE = (
     section_ids.ContentMissingError,
     search_service.IndexRefusedError,
 )
+
+
+# How long saving an upload takes, whether it succeeds or fails.
+SAVE_DURATION_METRIC = "GuideSaveDuration"
+SAVED_METRIC = "GuidesSaved"
+# With an ``Outcome``: ``unfixable``, or a failure retrying may fix, ``retrying``,
+# until its ``final`` delivery.
+SAVE_FAILED_METRIC = "GuideSaveFailed"
+
+
+async def _count_failure(outcome: str) -> None:
+    await metrics.counter(SAVE_FAILED_METRIC, 1, {"Outcome": outcome})
 
 
 # The finest time Mongo keeps.
@@ -145,18 +157,23 @@ class ConversionHandler:
             tracing.ctx_trace_id.reset(traced)
 
     async def _work(self, job: ConversionJob, *, last_delivery: bool) -> None:
-        try:
-            document, version = await self._save(job)
-            await guide_links.keep_stored(self._database, version, self._s3)
-            await self._give_to_search(job, document)
-            await self._staging.promote(job.file_id)
-        except _UNFIXABLE as unfixable:
-            logger.warning("Could not save file %s: %s", job.file_id, unfixable)
-            await self._staging.fail_saving(job.file_id, str(unfixable))
-        except Exception as failure:
-            if last_delivery:
-                await self._staging.fail_saving(job.file_id, str(failure))
-            raise
+        async with metrics.timer(SAVE_DURATION_METRIC):
+            try:
+                document, version = await self._save(job)
+                await guide_links.keep_stored(self._database, version, self._s3)
+                await self._give_to_search(job, document)
+                await self._staging.promote(job.file_id)
+            except _UNFIXABLE as unfixable:
+                logger.warning("Could not save file %s: %s", job.file_id, unfixable)
+                await self._staging.fail_saving(job.file_id, str(unfixable))
+                await _count_failure("unfixable")
+            except Exception as failure:
+                if last_delivery:
+                    await self._staging.fail_saving(job.file_id, str(failure))
+                await _count_failure("final" if last_delivery else "retrying")
+                raise
+            else:
+                await metrics.counter(SAVED_METRIC)
 
     async def _save(self, job: ConversionJob) -> tuple[models.Document, models.Version]:
         """Convert the upload and record its version, unless an earlier delivery did,
