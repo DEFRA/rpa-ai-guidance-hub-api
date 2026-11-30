@@ -219,7 +219,7 @@ class TestAChoiceForALink:
 
 
 class TestAGuidesLinks:
-    async def test_are_those_to_documents_and_folders_by_id_place_and_words(
+    async def test_are_those_to_documents_and_folders_of_its_version_by_place_and_words(
         self, client, database
     ):
         linking = await _guide(
@@ -233,6 +233,7 @@ class TestAGuidesLinks:
         assert (response.status_code, response.json()) == (
             200,
             {
+                "versionId": str(linking.id),
                 "items": [
                     {
                         "id": f"{linking.id}.{FORM_POSITION}",
@@ -244,7 +245,7 @@ class TestAGuidesLinks:
                         "position": 3,
                         "text": "Claim Checks Guide",
                     },
-                ]
+                ],
             },
         )
 
@@ -253,7 +254,10 @@ class TestAGuidesLinks:
 
         response = await client.get(f"/guides/{guide.document_id}/links")
 
-        assert (response.status_code, response.json()) == (200, {"items": []})
+        assert (response.status_code, response.json()) == (
+            200,
+            {"versionId": None, "items": []},
+        )
 
     async def test_for_a_folder_link_with_no_words_would_change_those_with_its_picture(
         self, client, database

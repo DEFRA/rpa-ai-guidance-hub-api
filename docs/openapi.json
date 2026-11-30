@@ -289,7 +289,7 @@
         "type": "object"
       },
       "GuideLinks": {
-        "description": "A guide's links to documents and folders, in order.",
+        "description": "A guide's links to documents and folders, in order, and the version they are\nof: a reader pairs them only with that version, as a save records a version's links\nafter the version itself. None when there are none.",
         "properties": {
           "items": {
             "items": {
@@ -297,9 +297,22 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
           }
         },
         "required": [
+          "versionId",
           "items"
         ],
         "title": "GuideLinks",

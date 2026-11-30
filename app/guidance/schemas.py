@@ -336,17 +336,21 @@ class ListedLink(pydantic.BaseModel):
 
 
 class GuideLinks(pydantic.BaseModel):
-    """A guide's links to documents and folders, in order."""
+    """A guide's links to documents and folders, in order, and the version they are
+    of: a reader pairs them only with that version, as a save records a version's links
+    after the version itself. None when there are none."""
 
+    version_id: ids.VersionId | None = pydantic.Field(alias="versionId")
     items: list[ListedLink]
 
     @classmethod
     def from_models(cls, found: list[guide_links.GuideLink]) -> GuideLinks:
         return cls(
+            versionId=found[0].version_id if found else None,
             items=[
                 ListedLink(id=link.id, position=link.position, text=link.text)
                 for link in found
-            ]
+            ],
         )
 
 
