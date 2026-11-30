@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 import pydantic
 
-from app.guidance import guide_links, ids, links, models, source_links
+from app.guidance import guide_links, ids, link_targets, links, models, source_links
 
 # The digits a version number is written in: ASCII only, where `str.isdigit` would
 # also take superscripts and other scripts' digits.
@@ -328,10 +328,12 @@ class DocumentPage(pydantic.BaseModel):
 
 class ListedLink(pydantic.BaseModel):
     """A link to a document or a folder, by its id, its place among all the guide's
-    links, from 1, and its words, so that a reader can pair it with the link it shows."""
+    links, from 1, its kind and its words, so that a reader can pair it with the link
+    it shows."""
 
     id: str
     position: int
+    kind: link_targets.Kind
     text: str
 
 
@@ -348,7 +350,9 @@ class GuideLinks(pydantic.BaseModel):
         return cls(
             versionId=found[0].version_id if found else None,
             items=[
-                ListedLink(id=link.id, position=link.position, text=link.text)
+                ListedLink(
+                    id=link.id, position=link.position, kind=link.kind, text=link.text
+                )
                 for link in found
             ],
         )
@@ -370,12 +374,13 @@ class Reach(pydantic.BaseModel):
 
 
 class LinkNow(pydantic.BaseModel):
-    """A link in a guide's latest version that names a document: its words, the link
-    as written, the file it names (none for a Document ID link), the guide in the hub
-    it goes to instead of the document, if any, and how far a choice for it would
-    reach."""
+    """A link in a guide's latest version that names a document or a folder: its kind
+    as its address shows it, its words, the link as written, the file or folder it
+    names (none for a Document ID link that names none), the guide in the hub it goes
+    to instead, if any, and how far a choice for it would reach."""
 
     id: str
+    kind: link_targets.Kind
     text: str
     link: str
     file_name: str | None = pydantic.Field(alias="fileName")
@@ -387,6 +392,7 @@ class LinkNow(pydantic.BaseModel):
         goes_to = now.goes_to
         return cls(
             id=now.link.id,
+            kind=now.link.kind,
             text=now.link.text,
             link=now.link.source_link,
             fileName=now.link.file_name,

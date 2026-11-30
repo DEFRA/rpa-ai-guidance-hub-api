@@ -314,7 +314,8 @@ async def read_links(
 async def read_link(
     document_id: ids.DocumentId, link_id: str, database: Database
 ) -> schemas.LinkNow:
-    """A link to a document in the guide's latest version, and where it goes now."""
+    """A link to a document or a folder in the guide's latest version, and where it
+    goes now."""
     try:
         now = await links.find(database, document_id, link_id)
     except links.NoSuchLinkError as missing:

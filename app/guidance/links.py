@@ -1,5 +1,5 @@
-"""Where a guide's link to a document goes now: to the document, as written, or to
-the guide in the hub that came from that document, as the guide's content shows it
+"""Where a guide's link to a document or a folder goes now: where it is written to, or
+to the guide in the hub that came from that document, as the guide's content shows it
 (`linked_guides`)."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class NoSuchLinkError(LookupError):
-    """The guide's latest version has no such link to a document."""
+    """The guide's latest version has no such link to a document or a folder."""
 
 
 class Because(enum.StrEnum):

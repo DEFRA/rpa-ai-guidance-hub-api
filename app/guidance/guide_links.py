@@ -116,7 +116,7 @@ def links_in(
     markdown: str,
     sections: Mapping[str, ids.SectionId],
 ) -> list[GuideLink]:
-    """The version's links that name a document, in order, each in its section, whose
+    """The version's links that name a document or a folder, in order, each in its section, whose
     id `sections` gives by its anchor."""
     found: list[GuideLink] = []
     for position, link in enumerate(reading.links_of(markdown), start=1):

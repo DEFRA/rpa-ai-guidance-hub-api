@@ -413,8 +413,21 @@
         "type": "object"
       },
       "JsonValue": {},
+      "Kind": {
+        "enum": [
+          "word-document",
+          "document-id",
+          "folder",
+          "sharepoint-other",
+          "external",
+          "internal",
+          "network-share"
+        ],
+        "title": "Kind",
+        "type": "string"
+      },
       "LinkNow": {
-        "description": "A link in a guide's latest version that names a document: its words, the link\nas written, the file it names (none for a Document ID link), the guide in the hub\nit goes to instead of the document, if any, and how far a choice for it would\nreach.",
+        "description": "A link in a guide's latest version that names a document or a folder: its kind\nas its address shows it, its words, the link as written, the file or folder it\nnames (none for a Document ID link that names none), the guide in the hub it goes\nto instead, if any, and how far a choice for it would reach.",
         "properties": {
           "fileName": {
             "anyOf": [
@@ -441,6 +454,9 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
           "link": {
             "title": "Link",
             "type": "string"
@@ -455,6 +471,7 @@
         },
         "required": [
           "id",
+          "kind",
           "text",
           "link",
           "fileName",
@@ -496,11 +513,14 @@
         "type": "object"
       },
       "ListedLink": {
-        "description": "A link to a document or a folder, by its id, its place among all the guide's\nlinks, from 1, and its words, so that a reader can pair it with the link it shows.",
+        "description": "A link to a document or a folder, by its id, its place among all the guide's\nlinks, from 1, its kind and its words, so that a reader can pair it with the link\nit shows.",
         "properties": {
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
           },
           "position": {
             "title": "Position",
@@ -514,6 +534,7 @@
         "required": [
           "id",
           "position",
+          "kind",
           "text"
         ],
         "title": "ListedLink",
@@ -2420,7 +2441,7 @@
     },
     "/guides/{document_id}/links/{link_id}": {
       "get": {
-        "description": "A link to a document in the guide's latest version, and where it goes now.",
+        "description": "A link to a document or a folder in the guide's latest version, and where it\ngoes now.",
         "operationId": "read_link_guides__document_id__links__link_id__get",
         "parameters": [
           {

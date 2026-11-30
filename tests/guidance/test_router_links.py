@@ -122,6 +122,7 @@ class TestALinkToAWordDocument:
             200,
             {
                 "id": f"{linking.id}.{FORM_POSITION}",
+                "kind": "word-document",
                 "text": "the claim form",
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
@@ -148,6 +149,7 @@ class TestALinkToAWordDocument:
             200,
             {
                 "id": f"{linking.id}.{FORM_POSITION}",
+                "kind": "word-document",
                 "text": "the claim form",
                 "link": FORM,
                 "fileName": "The Claim Form.docx",
@@ -209,6 +211,7 @@ class TestAChoiceForALink:
             200,
             {
                 "id": f"{linking.id}.1",
+                "kind": "folder",
                 "text": "Claim Checks Guide",
                 "link": FOLDER,
                 "fileName": "General",
@@ -238,11 +241,13 @@ class TestAGuidesLinks:
                     {
                         "id": f"{linking.id}.{FORM_POSITION}",
                         "position": FORM_POSITION,
+                        "kind": "word-document",
                         "text": "the claim form",
                     },
                     {
                         "id": f"{linking.id}.3",
                         "position": 3,
+                        "kind": "folder",
                         "text": "Claim Checks Guide",
                     },
                 ],
