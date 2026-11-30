@@ -203,17 +203,83 @@ class TestADocumentIdLink:
         assert _target(link).kind == link_targets.Kind.SHAREPOINT_OTHER
 
 
+GENERAL_VIEW = (
+    "https://example.sharepoint.com/teams/Team1234/Content%20Cloud1/Forms/"
+    "countrysidestewardship.aspx?id=%2Fteams%2FTeam1234%2FContent%20Cloud1%2FGeneral"
+    "&viewid=afbda9de%2Dc89a%2D4739"
+)
+GENERAL_CANONICAL = (
+    "https://example.sharepoint.com/teams/team1234/content%20cloud1/general"
+)
+
+
+class TestAFolder:
+    """A SharePoint folder, known by its path: the view of its library that a link
+    opens does not identify it."""
+
+    def test_in_a_library_view_is_known_by_the_path_its_id_holds(self):
+        target = _target(GENERAL_VIEW)
+
+        assert (target.kind, target.canonical_link, target.file_name) == (
+            link_targets.Kind.FOLDER,
+            GENERAL_CANONICAL,
+            "General",
+        )
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            pytest.param(
+                "https://example.sharepoint.com/teams/Team1234/Content%20Cloud1/Forms/"
+                "AllItems.aspx?id=%2Fteams%2FTeam1234%2FContent%20Cloud1%2FGeneral",
+                id="in another view of its library",
+            ),
+            pytest.param(
+                f"{GENERAL_VIEW}&clickparams=eyAiWC1BcHBOYW1lIiA6ICJ9",
+                id="with more in its query",
+            ),
+            pytest.param(
+                "https://example.sharepoint.com/:f:/r/teams/Team1234/Content%20Cloud1/"
+                "General?csf=1&web=1&e=Qk3f2B",
+                id="by its sharing link",
+            ),
+            pytest.param(
+                "https://eur03.safelinks.protection.outlook.com/?url="
+                + urllib.parse.quote(GENERAL_VIEW, safe="")
+                + "&data=05%7C02",
+                id="behind a safe link",
+            ),
+        ],
+    )
+    def test_has_one_canonical_link_however_it_is_linked(self, link):
+        target = _target(link)
+
+        assert (target.kind, target.canonical_link) == (
+            link_targets.Kind.FOLDER,
+            GENERAL_CANONICAL,
+        )
+
+
 class TestAnotherSharePointItem:
     @pytest.mark.parametrize(
         ("link", "canonical"),
         [
             pytest.param(
+                "https://example.sharepoint.com/teams/Team1234/Content%20Cloud1",
+                "https://example.sharepoint.com/teams/team1234/content%20cloud1",
+                id="a site or a library, by its path",
+            ),
+            pytest.param(
+                "https://example.sharepoint.com/:f:/t/Team1234/EqDkXmFolderToken",
+                "https://example.sharepoint.com/:f:/t/team1234/eqdkxmfoldertoken",
+                id="an opaque sharing link to a folder, not naming it",
+            ),
+            pytest.param(
                 "https://example.sharepoint.com/teams/Team1234/Content%20Cloud1/Forms/"
-                "countrysidestewardship.aspx?id=%2Fteams%2FTeam1234%2FContent%20Cloud1"
-                "%2FGeneral&viewid=afbda9de%2Dc89a%2D4739",
+                "AllItems.aspx?id=%2Fteams%2FTeam1234%2FContent%20Cloud1%2FMatrix.xlsx",
                 "https://example.sharepoint.com/teams/team1234/content%20cloud1/forms/"
-                "countrysidestewardship.aspx?id=/teams/team1234/content%20cloud1/general",
-                id="a folder, by a library view's id",
+                "allitems.aspx?id=/teams/team1234/content%20cloud1/matrix.xlsx",
+                id="a spreadsheet, by a library view's id",
             ),
             pytest.param(
                 "https://example.sharepoint.com/:w:/t/Team1234/ET_QrNHrbulAixfnCoisH4EBSc",

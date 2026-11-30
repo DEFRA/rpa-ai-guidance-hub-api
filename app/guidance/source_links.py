@@ -13,7 +13,11 @@ import enum
 
 from app.guidance import link_targets
 
-_SHAREPOINT = (*link_targets.NAMING_A_DOCUMENT, link_targets.Kind.SHAREPOINT_OTHER)
+_SHAREPOINT = (
+    *link_targets.NAMING_A_DOCUMENT,
+    link_targets.Kind.FOLDER,
+    link_targets.Kind.SHAREPOINT_OTHER,
+)
 
 
 class Refusal(enum.StrEnum):
