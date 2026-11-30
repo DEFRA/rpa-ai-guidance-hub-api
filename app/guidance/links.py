@@ -186,6 +186,7 @@ async def choose(
             chosen for it yet.
     """
     link = await _latest_link(database, guide_id, link_id)
+
     if not await records.existing(database, [chosen]):
         message = f"No guide {chosen}"
         raise NoSuchGuideError(message)
@@ -247,6 +248,7 @@ async def _now(
 ) -> LinkNow:
     alike = await guide_links.alike(database, link)
     reach = Reach(len(alike), len({each.guide_id for each in alike}))
+
     (destination,) = await destinations(database, [link])
     known = await records.guides_known_by(database, [link.canonical_link])
     matched = known.get(link.canonical_link)
