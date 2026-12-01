@@ -28,9 +28,11 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True)
 class DocumentLink:
-    """A link in a guide to a document or a folder: where it goes, as written, its
-    canonical link and kind, its words, and the picture it holds, if any."""
+    """A link in a guide to a document or a folder: its place among all the guide's
+    links, where it goes, as written, its canonical link and kind, its words, and the
+    picture it holds, if any."""
 
+    position: int
     destination: str
     canonical_link: str
     kind: link_targets.Kind
@@ -41,11 +43,12 @@ class DocumentLink:
 def document_links(markdown: str) -> list[DocumentLink]:
     """The guide's links to documents and folders, in order."""
     found: list[DocumentLink] = []
-    for link in reading.links_of(markdown):
+    for position, link in enumerate(reading.links_of(markdown), start=1):
         target = link_targets.target_of(link.destination)
         if target.kind in guide_links.KEPT:
             found.append(
                 DocumentLink(
+                    position,
                     link.destination,
                     str(target.canonical_link),
                     target.kind,
@@ -59,30 +62,28 @@ def document_links(markdown: str) -> list[DocumentLink]:
 def pointed_at(
     markdown: str,
     links: Sequence[DocumentLink],
-    guides: Sequence[ids.DocumentId | None],
+    pages: Sequence[str | None],
 ) -> str:
-    """`markdown`, with each of its `links` pointed at the page of its guide in
-    `guides`, in the same order; one with None left as it is."""
+    """`markdown`, with each of its `links` pointed at its address in `pages`, in the
+    same order; one with None left as it is."""
     parts: list[str] = []
     at = 0
-    for link, guide in zip(links, guides, strict=True):
+    for link, page in zip(links, pages, strict=True):
         written = f"]({link_destinations.written(link.destination)})"
         found = markdown.find(written, at)
         if found < 0:
             continue
 
         end = found + len(written)
-        replaced = (
-            written
-            if guide is None
-            else f"]({link_destinations.written(page_of(guide))})"
-        )
+        replaced = written if page is None else f"]({link_destinations.written(page)})"
         parts += [markdown[at:found], replaced]
         at = end
 
     return "".join([*parts, markdown[at:]])
 
 
-def page_of(guide_id: ids.DocumentId) -> str:
-    """The hub's page for a guide, which shows its latest version."""
-    return f"/guides/{guide_id}"
+def page_of(guide_id: ids.DocumentId, link_id: str) -> str:
+    """The hub's page for a guide, which shows its latest version, as the link
+    `link_id` gives it: two links with the same words that go to one guide from two
+    documents keep two addresses, so that the guide's page tells them apart."""
+    return f"/guides/{guide_id}?link={link_id}"

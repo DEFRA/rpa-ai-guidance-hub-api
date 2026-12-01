@@ -1050,7 +1050,9 @@ class TestReadingADocumentBack:
 
         response = client.get(f"/guides/{DOCUMENT}/content")
 
-        assert response.text == f"Fill in [the form](/guides/{linked})."
+        assert (
+            response.text == f"Fill in [the form](/guides/{linked}?link={VERSION}.1)."
+        )
         assert known.await_args.args[1] == {canonical}
 
     def test_the_content_of_a_document_that_never_was(self, client):

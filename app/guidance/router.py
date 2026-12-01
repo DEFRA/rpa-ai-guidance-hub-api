@@ -21,6 +21,7 @@ from app import config
 from app.common import mongo, s3, tracing
 from app.guidance import (
     conversion,
+    guide_links,
     ids,
     linked_guides,
     links,
@@ -406,8 +407,12 @@ async def read_content(
         markdown,
         found,
         [
-            None if destination is None else destination.guide_id
-            for destination in going
+            None
+            if destination is None
+            else linked_guides.page_of(
+                destination.guide_id, guide_links.link_id(version.id, link.position)
+            )
+            for link, destination in zip(found, going, strict=True)
         ],
     )
 

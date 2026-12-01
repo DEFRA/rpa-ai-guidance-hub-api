@@ -81,9 +81,7 @@ class GuideLink:
 
     @property
     def id(self) -> str:
-        """Its version and its place there, so that a page opened on an earlier
-        version finds no link rather than another one."""
-        return f"{self.version_id}.{self.position}"
+        return link_id(self.version_id, self.position)
 
     @property
     def kind(self) -> link_targets.Kind:
@@ -156,6 +154,12 @@ async def ensure_indexes(
     """The index the guides that link to a canonical link are found by: an entry for
     each guide and each canonical link in it."""
     await database[GUIDE_LINKS].create_index([(f"{_LINKS}.{_CANONICAL_LINK}", 1)])
+
+
+def link_id(version_id: ids.VersionId, position: int) -> str:
+    """A link's id: its version and its place among the version's links, so that a
+    page opened on an earlier version finds no link rather than another one."""
+    return f"{version_id}.{position}"
 
 
 @mongo_timeouts.mongo(mongo_timeouts.STANDARD)

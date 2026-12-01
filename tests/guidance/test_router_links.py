@@ -6,6 +6,7 @@ All fixture text is invented.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
@@ -18,6 +19,7 @@ from app.guidance import (
     guide_links,
     ids,
     link_choices,
+    link_targets,
     models,
     records,
     router,
@@ -364,8 +366,47 @@ class TestAGuidesLinks:
         response = await client.get(f"/guides/{linking.document_id}/links")
 
         assert [item.get("href") for item in response.json()["items"]] == [
-            f"/guides/{form_guide.document_id}"
+            f"/guides/{form_guide.document_id}?link={linking.id}.{FORM_POSITION}"
         ]
+
+    async def test_give_two_with_the_same_words_to_one_guide_an_address_each(
+        self, client, database, mocker
+    ):
+        """Links to two documents that versions of one guide came from both go to that
+        guide; the page still tells them apart by their address and words."""
+        old = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/Old.docx?d=w3"
+        new = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/New.docx?d=w4"
+        guide = await _guide(database, "The guide", source_link=_source(old))
+        await records.create_version(
+            database,
+            dataclasses.replace(
+                guide,
+                id=ids.new_version_id(),
+                created_at=SAVED + dt.timedelta(minutes=1),
+                source_link=_source(new),
+            ),
+        )
+        markdown = (
+            f"## 1 Introduction\n\nSee [the guide]({old}) and [the guide]({new}).\n"
+        )
+        linking = await _guide(database, "Claims guide", markdown=markdown)
+        mocker.patch.object(router.store, "read", return_value=markdown.encode())
+
+        listed = await client.get(f"/guides/{linking.document_id}/links")
+        content = await client.get(f"/guides/{linking.document_id}/content")
+
+        addresses = [item["href"] for item in listed.json()["items"]]
+        assert len(set(addresses)) == len(addresses) == 2
+        assert [f"]({address})" in content.text for address in addresses] == [
+            True,
+            True,
+        ]
+
+
+def _source(link: str) -> source_links.SourceLink:
+    return source_links.SourceLink(
+        link, str(link_targets.target_of(link).canonical_link)
+    )
 
 
 class TestAMaintainersChoice:
@@ -384,7 +425,7 @@ class TestAMaintainersChoice:
         )
 
         assert (listed.json()["items"][0]["href"], one.json().get("goesTo")) == (
-            f"/guides/{chosen.document_id}",
+            f"/guides/{chosen.document_id}?link={linking.id}.{FORM_POSITION}",
             {
                 "guideId": str(chosen.document_id),
                 "title": "Fill in the claim form",
@@ -405,7 +446,8 @@ class TestAMaintainersChoice:
         response = await client.get(f"/guides/{linking.document_id}/content")
 
         assert response.text == MARKDOWN.replace(
-            f"({FORM})", f"(/guides/{chosen.document_id})"
+            f"({FORM})",
+            f"(/guides/{chosen.document_id}?link={linking.id}.{FORM_POSITION})",
         )
 
     async def test_comes_before_the_guide_that_came_from_the_document(
@@ -463,7 +505,7 @@ class TestAMaintainersChoice:
         response = await client.get(f"/guides/{linking.document_id}/links")
 
         assert [item["href"] for item in response.json()["items"]] == [
-            f"/guides/{chosen.document_id}",
+            f"/guides/{chosen.document_id}?link={linking.id}.1",
             FOLDER,
         ]
 

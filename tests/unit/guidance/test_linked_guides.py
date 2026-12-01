@@ -17,16 +17,14 @@ FORM_CANONICAL = (
 OTHER = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/Other.docx?d=w2"
 FOLDER = "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/General"
 GUIDE = ids.new_document_id()
-PAGE = f"/guides/{GUIDE}"
+PAGE = f"/guides/{GUIDE}?link=version-1.2"
 
 
 def _pointed(markdown: str) -> str:
     """`markdown`, with each link to the form pointed at GUIDE."""
     links = linked_guides.document_links(markdown)
-    guides = [
-        GUIDE if link.canonical_link == FORM_CANONICAL else None for link in links
-    ]
-    return linked_guides.pointed_at(markdown, links, guides)
+    pages = [PAGE if link.canonical_link == FORM_CANONICAL else None for link in links]
+    return linked_guides.pointed_at(markdown, links, pages)
 
 
 class TestTheLinksToDocumentsInAGuide:
@@ -121,7 +119,7 @@ class TestEachLink:
         )
         links = linked_guides.document_links(markdown)
 
-        pointed = linked_guides.pointed_at(markdown, links, [GUIDE, None])
+        pointed = linked_guides.pointed_at(markdown, links, [PAGE, None])
 
         assert pointed == (
             f"Use the [Claim Checks Guide]({PAGE}), then [Reductions]({FOLDER}).\n"

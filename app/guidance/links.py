@@ -119,7 +119,7 @@ async def listed(
             link,
             link.source_link
             if destination is None
-            else linked_guides.page_of(destination.guide_id),
+            else linked_guides.page_of(destination.guide_id, link.id),
         )
         for link, destination in zip(found, going, strict=True)
     ]
