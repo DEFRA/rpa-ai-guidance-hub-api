@@ -582,6 +582,20 @@ class TestMakingAChoice:
             {"detail": f"No guide {missing}"},
         )
 
+    @pytest.mark.parametrize(
+        "body", [{}, {"guideId": "not-a-guide-id"}], ids=["missing", "malformed"]
+    )
+    async def test_is_refused_without_a_guide_id(self, client, database, body):
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+
+        response = await client.put(f"{_form_of(linking)}/choice", json=body)
+
+        assert (
+            response.status_code,
+            [error["loc"] for error in response.json()["detail"]],
+        ) == (422, [["body", "guideId"]])
+        assert await database[link_choices.LINK_CHOICES].count_documents({}) == 0
+
     async def test_is_refused_for_a_link_the_guide_does_not_have(
         self, client, database
     ):
