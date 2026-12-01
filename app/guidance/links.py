@@ -20,7 +20,7 @@ from app.guidance import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     import pymongo.asynchronous.database
 
@@ -130,6 +130,15 @@ async def destinations(
 ) -> list[Destination | None]:
     """Where each of `links` goes in the hub, in the same order; None for one that goes
     where it is written to. A few queries, whatever the number of links."""
+    going, _ = await _resolved(database, links)
+    return going
+
+
+async def _resolved(
+    database: pymongo.asynchronous.database.AsyncDatabase, links: Sequence[_Link]
+) -> tuple[list[Destination | None], Mapping[str, ids.DocumentId]]:
+    """`destinations`, and the guide that came from each link's document, by its
+    canonical link."""
     targets = [_target(link) for link in links]
     choices = await link_choices.of(database, set(targets))
     chosen = sorted({choice.guide_id for choice in choices.values()})
@@ -141,7 +150,7 @@ async def destinations(
     return [
         _destination(choices.get(target), in_hub, known.get(link.canonical_link))
         for link, target in zip(links, targets, strict=True)
-    ]
+    ], known
 
 
 def _destination(
@@ -249,16 +258,15 @@ async def _now(
     alike = await guide_links.alike(database, link)
     reach = Reach(len(alike), len({each.guide_id for each in alike}))
 
-    (destination,) = await destinations(database, [link])
-    known = await records.guides_known_by(database, [link.canonical_link])
+    (destination,), known = await _resolved(database, [link])
     matched = known.get(link.canonical_link)
+    match = Destination(matched, Because.SOURCE_LINK) if matched else None
+    goes_to = await _named(database, destination)
 
     return LinkNow(
         link,
-        await _named(database, destination),
-        await _named(
-            database, Destination(matched, Because.SOURCE_LINK) if matched else None
-        ),
+        goes_to,
+        goes_to if match == destination else await _named(database, match),
         reach,
     )
 

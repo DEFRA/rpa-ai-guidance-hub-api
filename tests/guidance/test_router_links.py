@@ -183,6 +183,29 @@ class TestALinkToAWordDocument:
             },
         )
 
+    async def test_reads_the_guide_that_came_from_the_document_once(
+        self, client, database, mocker
+    ):
+        form_guide = await _guide(
+            database,
+            "Fill in the claim form",
+            source_link=source_links.SourceLink(FORM, FORM_CANONICAL),
+        )
+        linking = await _guide(database, "Claims guide", markdown=MARKDOWN)
+        names = {linking.document_id: "Claims guide", form_guide.document_id: "form"}
+        known_by = mocker.spy(records, "guides_known_by")
+        latest = mocker.spy(records, "latest_version")
+
+        await client.get(
+            f"/guides/{linking.document_id}/links/{linking.id}.{FORM_POSITION}"
+        )
+
+        assert known_by.call_count == 1
+        assert [names[call.args[1]] for call in latest.call_args_list] == [
+            "Claims guide",
+            "form",
+        ]
+
 
 class TestAChoiceForALink:
     async def test_would_change_every_link_to_the_same_document_in_every_guide(
