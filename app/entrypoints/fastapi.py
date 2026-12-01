@@ -49,7 +49,11 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
     await guide_links.ensure_indexes(database)
     await user_records.convert_pins_kept_as_ids(database)
 
-    working = _working_the_queue(application, database)
+    s3_client = s3.get_s3_client()
+    # In the background, as it reads every such guide's content: no request waits.
+    admin_tasks.start(guide_links.refresh_out_of_date, database, s3_client)
+
+    working = _working_the_queue(application, database, s3_client)
     try:
         yield
     finally:
@@ -64,6 +68,7 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
 def _working_the_queue(
     application: fastapi.FastAPI,
     database: pymongo.asynchronous.database.AsyncDatabase,
+    s3_client: Any,
 ) -> consumer.Consumer:
     """Start converting uploads off the queue, and send requests' jobs to it."""
     config = app_config.get_config()
@@ -72,7 +77,6 @@ def _working_the_queue(
     queue = sqs.SqsQueue(
         sqs.client(), url, polling_threads=config.conversions_concurrency
     )
-    s3_client = s3.get_s3_client()
     handler = conversion.ConversionHandler(
         database,
         staging_store.MongoStagingStore(database, config.staging_retention_seconds),

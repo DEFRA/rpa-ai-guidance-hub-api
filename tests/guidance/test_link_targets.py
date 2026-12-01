@@ -203,17 +203,98 @@ class TestADocumentIdLink:
         assert _target(link).kind == link_targets.Kind.SHAREPOINT_OTHER
 
 
+GENERAL_VIEW = (
+    "https://example.sharepoint.com/teams/Team1234/Claims/Forms/"
+    "ClaimsView.aspx?id=%2Fteams%2FTeam1234%2FClaims%2FGeneral"
+    "&viewid=00000000%2D0000%2D0000"
+)
+GENERAL_CANONICAL = "https://example.sharepoint.com/teams/team1234/claims/general"
+
+
+class TestAFolder:
+    """A SharePoint folder, known by its path: the view of its library that a link
+    opens does not identify it."""
+
+    def test_in_a_library_view_is_known_by_the_path_its_id_holds(self):
+        target = _target(GENERAL_VIEW)
+
+        assert (target.kind, target.canonical_link, target.file_name) == (
+            link_targets.Kind.FOLDER,
+            GENERAL_CANONICAL,
+            "General",
+        )
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            pytest.param(
+                "https://example.sharepoint.com/teams/Team1234/Claims/Forms/"
+                "AllItems.aspx?id=%2Fteams%2FTeam1234%2FClaims%2FGeneral",
+                id="in another view of its library",
+            ),
+            pytest.param(
+                f"{GENERAL_VIEW}&clickparams=eyAiWC1BcHBOYW1lIiA6ICJ9",
+                id="with more in its query",
+            ),
+            pytest.param(
+                "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/"
+                "General?csf=1&web=1&e=Qk3f2B",
+                id="by its sharing link",
+            ),
+            pytest.param(
+                "https://eur03.safelinks.protection.outlook.com/?url="
+                + urllib.parse.quote(GENERAL_VIEW, safe="")
+                + "&data=05%7C02",
+                id="behind a safe link",
+            ),
+        ],
+    )
+    def test_has_one_canonical_link_however_it_is_linked(self, link):
+        target = _target(link)
+
+        assert (target.kind, target.canonical_link) == (
+            link_targets.Kind.FOLDER,
+            GENERAL_CANONICAL,
+        )
+
+
+class TestAFolderSharingLink:
+    def test_is_a_folder_whatever_its_name_holds(self):
+        """`:f:` marks a folder for certain, so a dot in its name does not make it a
+        file, as it may in a library view's `id`."""
+        link = (
+            "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/Guides%20v1.2"
+        )
+
+        target = _target(link)
+
+        assert (target.kind, target.canonical_link, target.file_name) == (
+            link_targets.Kind.FOLDER,
+            "https://example.sharepoint.com/teams/team1234/claims/guides%20v1.2",
+            "Guides v1.2",
+        )
+
+
 class TestAnotherSharePointItem:
     @pytest.mark.parametrize(
         ("link", "canonical"),
         [
             pytest.param(
-                "https://example.sharepoint.com/teams/Team1234/Content%20Cloud1/Forms/"
-                "countrysidestewardship.aspx?id=%2Fteams%2FTeam1234%2FContent%20Cloud1"
-                "%2FGeneral&viewid=afbda9de%2Dc89a%2D4739",
-                "https://example.sharepoint.com/teams/team1234/content%20cloud1/forms/"
-                "countrysidestewardship.aspx?id=/teams/team1234/content%20cloud1/general",
-                id="a folder, by a library view's id",
+                "https://example.sharepoint.com/teams/Team1234/Claims",
+                "https://example.sharepoint.com/teams/team1234/claims",
+                id="a site or a library, by its path",
+            ),
+            pytest.param(
+                "https://example.sharepoint.com/:f:/t/Team1234/EqDkXmFolderToken",
+                "https://example.sharepoint.com/:f:/t/team1234/eqdkxmfoldertoken",
+                id="an opaque sharing link to a folder, not naming it",
+            ),
+            pytest.param(
+                "https://example.sharepoint.com/teams/Team1234/Claims/Forms/"
+                "AllItems.aspx?id=%2Fteams%2FTeam1234%2FClaims%2FMatrix.xlsx",
+                "https://example.sharepoint.com/teams/team1234/claims/forms/"
+                "allitems.aspx?id=/teams/team1234/claims/matrix.xlsx",
+                id="a spreadsheet, by a library view's id",
             ),
             pytest.param(
                 "https://example.sharepoint.com/:w:/t/Team1234/ET_QrNHrbulAixfnCoisH4EBSc",

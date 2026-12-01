@@ -54,7 +54,7 @@ def pointed_at(
     """`markdown`, with each of its `links` whose canonical link `guides` holds
     pointed at the page of the guide it names."""
     pages = {
-        link.destination: f"/guides/{guides[link.canonical_link]}"
+        link.destination: page_of(guides[link.canonical_link])
         for link in links
         if link.canonical_link in guides
     }
@@ -64,3 +64,8 @@ def pointed_at(
             f"]({link_destinations.written(page)})",
         )
     return markdown
+
+
+def page_of(guide_id: ids.DocumentId) -> str:
+    """The hub's page for a guide, which shows its latest version."""
+    return f"/guides/{guide_id}"
