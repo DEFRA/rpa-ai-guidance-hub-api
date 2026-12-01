@@ -13,20 +13,23 @@ saved earlier changes nothing, whenever it is kept. A guide whose latest version
 such links has a record with none, so that no earlier version can put its links back.
 
 **Derived data.** Everything here is read from the version's Markdown and can be read
-again.
+again. Each record says which reading of the Markdown made it (`READING`); at startup,
+each guide whose record is of an earlier reading, or that has none, is read again
+(`refresh_out_of_date`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
 import pymongo.errors
 
 from app.common import mongo_timeouts
-from app.guidance import ids, link_targets, models, reading, section_ids
+from app.guidance import ids, link_targets, models, reading, records, section_ids
 from app.guidance.documents import store
 
 if TYPE_CHECKING:
@@ -34,11 +37,18 @@ if TYPE_CHECKING:
 
     import pymongo.asynchronous.database
 
+logger = logging.getLogger(__name__)
+
 GUIDE_LINKS = "guide_links"
+
+# The reading of a guide's Markdown that its record holds. Raise it when what is read
+# changes, so that the records kept before are read again: 2 keeps folder links too.
+READING = 2
 
 _VERSION_ID = "versionId"
 _SAVED_AT = "savedAt"
 _LINKS = "links"
+_READING = "reading"
 _CANONICAL_LINK = "canonicalLink"
 
 KEPT = (*link_targets.NAMING_A_DOCUMENT, link_targets.Kind.FOLDER)
@@ -162,6 +172,7 @@ async def keep(
         "_id": version.document_id,
         _VERSION_ID: version.id,
         _SAVED_AT: version.created_at,
+        _READING: READING,
         _LINKS: [link.to_entry() for link in links],
     }
     no_later = {"_id": version.document_id, _SAVED_AT: {"$lte": version.created_at}}
@@ -190,6 +201,30 @@ async def keep_stored(
         message = f"No content at {version.content_url}, so its links cannot be kept"
         raise section_ids.ContentMissingError(message)
     await keep(database, version, stored.decode("utf-8"))
+
+
+async def refresh_out_of_date(
+    database: pymongo.asynchronous.database.AsyncDatabase, s3_client: Any
+) -> None:
+    """Keep again the links of each guide whose record is of an earlier reading, or
+    that has none, from its latest version's stored content. Safe on more than one
+    instance at once, as `keep` never replaces a later version's record. A guide whose
+    links cannot be kept is logged and passed over."""
+    current = database[GUIDE_LINKS].find({_READING: READING}, {"_id": 1})
+    up_to_date = {record["_id"] async for record in current}
+    refreshed = 0
+    for _, version in await records.every_latest_version(database):
+        if version.document_id in up_to_date:
+            continue
+        try:
+            await keep_stored(database, version, s3_client)
+        except Exception:
+            logger.exception(
+                "Could not keep the links of guide %s", version.document_id
+            )
+        else:
+            refreshed += 1
+    logger.info("Kept again the links of %d guides", refreshed)
 
 
 async def _section_ids(

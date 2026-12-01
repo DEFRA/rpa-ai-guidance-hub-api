@@ -48,6 +48,7 @@ def client(
     mocker.patch("app.users.records.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.guidance.guide_links.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock())
+    mocker.patch("app.guidance.guide_links.refresh_out_of_date", mocker.AsyncMock())
 
     fastapi_app = app.entrypoints.fastapi.app
     fastapi_app.dependency_overrides[router.get_staging_service] = lambda: mock_service
