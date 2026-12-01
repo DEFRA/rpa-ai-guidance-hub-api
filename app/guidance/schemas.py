@@ -371,6 +371,18 @@ class LinkedGuide(pydantic.BaseModel):
     title: str | None
     because: links.Because
 
+    @classmethod
+    def of(cls, linked: links.LinkedGuide | None) -> LinkedGuide | None:
+        if linked is None:
+            return None
+        return cls(guideId=linked.id, title=linked.title, because=linked.because)
+
+
+class NewChoice(pydantic.BaseModel):
+    """The guide in the hub a maintainer chooses for a link."""
+
+    guide_id: ids.DocumentId = pydantic.Field(alias="guideId")
+
 
 class Reach(pydantic.BaseModel):
     """How many links, in how many guides, a choice for one of them changes."""
@@ -391,22 +403,19 @@ class LinkNow(pydantic.BaseModel):
     link: str
     file_name: str | None = pydantic.Field(alias="fileName")
     goes_to: LinkedGuide | None = pydantic.Field(alias="goesTo")
+    matched: LinkedGuide | None
     reach: Reach
 
     @classmethod
     def from_model(cls, now: links.LinkNow) -> LinkNow:
-        goes_to = now.goes_to
         return cls(
             id=now.link.id,
             kind=now.link.kind,
             text=now.link.text,
             link=now.link.source_link,
             fileName=now.link.file_name,
-            goesTo=None
-            if goes_to is None
-            else LinkedGuide(
-                guideId=goes_to.id, title=goes_to.title, because=goes_to.because
-            ),
+            goesTo=LinkedGuide.of(now.goes_to),
+            matched=LinkedGuide.of(now.matched),
             reach=Reach(links=now.reach.links, guides=now.reach.guides),
         )
 

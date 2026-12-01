@@ -81,9 +81,7 @@ class GuideLink:
 
     @property
     def id(self) -> str:
-        """Its version and its place there, so that a page opened on an earlier
-        version finds no link rather than another one."""
-        return f"{self.version_id}.{self.position}"
+        return link_id(self.version_id, self.position)
 
     @property
     def kind(self) -> link_targets.Kind:
@@ -156,6 +154,12 @@ async def ensure_indexes(
     """The index the guides that link to a canonical link are found by: an entry for
     each guide and each canonical link in it."""
     await database[GUIDE_LINKS].create_index([(f"{_LINKS}.{_CANONICAL_LINK}", 1)])
+
+
+def link_id(version_id: ids.VersionId, position: int) -> str:
+    """A link's id: its version and its place among the version's links, so that a
+    page opened on an earlier version finds no link rather than another one."""
+    return f"{version_id}.{position}"
 
 
 @mongo_timeouts.mongo(mongo_timeouts.STANDARD)
@@ -302,17 +306,21 @@ async def alike(
     whose words, evened out, are its own, as the words name the document meant: for a
     link with no words, the picture it holds."""
     found = await links_to(database, link.canonical_link)
-    if link.kind is not link_targets.Kind.FOLDER:
-        return found
+    meaning = meaning_of(link.kind, link.text, link.picture)
+    return [
+        each
+        for each in found
+        if meaning_of(each.kind, each.text, each.picture) == meaning
+    ]
 
-    meaning = _meaning(link)
-    return [each for each in found if _meaning(each) == meaning]
 
-
-def _meaning(link: GuideLink) -> str | None:
+def meaning_of(kind: link_targets.Kind, text: str, picture: str | None) -> str | None:
     """What says which document in a folder a link means: its evened words, or, where
-    it has none, the address of the picture it holds."""
-    return evened_words(link.text) or link.picture
+    it has none, the address of the picture it holds; None for a link to a document,
+    which means that document."""
+    if kind is not link_targets.Kind.FOLDER:
+        return None
+    return evened_words(text) or picture
 
 
 def evened_words(text: str) -> str:

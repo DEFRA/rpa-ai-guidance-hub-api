@@ -29,7 +29,8 @@
       "Because": {
         "description": "Why a link goes to a guide in the hub.",
         "enum": [
-          "source-link"
+          "source-link",
+          "choice"
         ],
         "title": "Because",
         "type": "string"
@@ -461,6 +462,16 @@
             "title": "Link",
             "type": "string"
           },
+          "matched": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reach": {
             "$ref": "#/components/schemas/Reach"
           },
@@ -476,6 +487,7 @@
           "link",
           "fileName",
           "goesTo",
+          "matched",
           "reach"
         ],
         "title": "LinkNow",
@@ -600,6 +612,21 @@
           "from"
         ],
         "title": "MoveOperation",
+        "type": "object"
+      },
+      "NewChoice": {
+        "description": "The guide in the hub a maintainer chooses for a link.",
+        "properties": {
+          "guideId": {
+            "format": "uuid",
+            "title": "Guideid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guideId"
+        ],
+        "title": "NewChoice",
         "type": "object"
       },
       "NewDocument": {
@@ -2504,6 +2531,130 @@
           }
         ],
         "summary": "Read Link",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links/{link_id}/choice": {
+      "delete": {
+        "description": "Send the link, and every other its choice reached, where it went before the\nchoice. Answers where the link goes now.",
+        "operationId": "remove_choice_for_link_guides__document_id__links__link_id__choice_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Choice For Link",
+        "tags": [
+          "guides"
+        ]
+      },
+      "put": {
+        "description": "Send the link, and every other link to its document, or to its folder with its\nwords, in every guide, to the guide chosen. Answers where the link goes now.",
+        "operationId": "choose_for_link_guides__document_id__links__link_id__choice_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Choose For Link",
         "tags": [
           "guides"
         ]
