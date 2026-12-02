@@ -14,16 +14,18 @@ fails: the guide changed after its maintainer chose what to replace.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Protocol
 
 import anyio.from_thread
 import fastapi.concurrency
 import pydantic
 
-from app.common import tracing
+from app.common import metrics, tracing
 from app.guidance import (
     guide_links,
     ids,
@@ -37,7 +39,7 @@ from app.guidance.parsing import errors
 from app.search import search_service
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     import pymongo.asynchronous.database
 
@@ -57,6 +59,71 @@ _UNFIXABLE = (
     section_ids.ContentMissingError,
     search_service.IndexRefusedError,
 )
+
+
+# Metrics. Dimensions have a few fixed values each: never an id, a title or a message.
+# How long a conversion took, of those that converted: by `Size`.
+DURATION_METRIC = "ConversionDuration"
+# How long each stage of a conversion took, by `Stage`.
+STAGE_DURATION_METRIC = "ConversionStageDuration"
+SAVED_METRIC = "ConversionSaved"
+# By `Outcome`: `retrying`, `final` or `unfixable` (see `_work`).
+FAILED_METRIC = "ConversionFailed"
+
+STAGE_RECORD = "record"
+STAGE_INDEX = "index"
+
+# A picture is a write of its own, so a document's size is its pictures'. Where the
+# bounds fall is a guess, to be moved to where real guides divide.
+_SMALL_MAX_IMAGES = 10
+_MEDIUM_MAX_IMAGES = 50
+
+
+def size_of(images: int) -> str:
+    if images <= _SMALL_MAX_IMAGES:
+        return "small"
+    return "medium" if images <= _MEDIUM_MAX_IMAGES else "large"
+
+
+async def _count_failure(outcome: str) -> None:
+    await metrics.counter(FAILED_METRIC, 1, {"Outcome": outcome})
+
+
+@dataclasses.dataclass
+class _Attempt:
+    """What one delivery did, for its metrics: how long each stage it ran in this
+    process took, and what it converted, if it did. A delivery that finds the version
+    recorded by an earlier one converts nothing."""
+
+    stage_millis: dict[str, float] = dataclasses.field(default_factory=dict)
+    converted: models.StoredDocument | None = None
+
+    @contextlib.contextmanager
+    def stage(self, name: str) -> Iterator[None]:
+        """Time what is done inside, added to the stage's time if it is run again."""
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.stage_millis[name] = self.stage_millis.get(name, 0) + (
+                (time.perf_counter() - started) * 1000
+            )
+
+    async def count_saved(self, started: float) -> None:
+        await metrics.counter(SAVED_METRIC)
+
+        if self.converted is None:
+            return
+
+        stages = {**self.converted.stage_millis, **self.stage_millis}
+        for name, milliseconds in stages.items():
+            await metrics.millis(STAGE_DURATION_METRIC, milliseconds, {"Stage": name})
+
+        await metrics.millis(
+            DURATION_METRIC,
+            (time.perf_counter() - started) * 1000,
+            {"Size": size_of(self.converted.images)},
+        )
 
 
 # The finest time Mongo keeps.
@@ -145,20 +212,37 @@ class ConversionHandler:
             tracing.ctx_trace_id.reset(traced)
 
     async def _work(self, job: ConversionJob, *, last_delivery: bool) -> None:
+        started = time.perf_counter()
+        attempt = _Attempt()
+
         try:
-            document, version = await self._save(job)
-            await guide_links.keep_stored(self._database, version, self._s3)
-            await self._give_to_search(job, document)
+            document, version = await self._save(job, attempt)
+            with attempt.stage(STAGE_RECORD):
+                await guide_links.keep_stored(self._database, version, self._s3)
+            with attempt.stage(STAGE_INDEX):
+                await self._give_to_search(job, document)
             await self._staging.promote(job.file_id)
+
         except _UNFIXABLE as unfixable:
             logger.warning("Could not save file %s: %s", job.file_id, unfixable)
+            # Counted first, so it is counted even when MongoDB is down.
+            await _count_failure("unfixable")
             await self._staging.fail_saving(job.file_id, str(unfixable))
+
         except Exception as failure:
+            await _count_failure("final" if last_delivery else "retrying")
+
             if last_delivery:
                 await self._staging.fail_saving(job.file_id, str(failure))
+
             raise
 
-    async def _save(self, job: ConversionJob) -> tuple[models.Document, models.Version]:
+        else:
+            await attempt.count_saved(started)
+
+    async def _save(
+        self, job: ConversionJob, attempt: _Attempt
+    ) -> tuple[models.Document, models.Version]:
         """Convert the upload and record its version, unless an earlier delivery did,
         then its document, unless that is there already: the document and the version,
         as they are recorded.
@@ -167,18 +251,20 @@ class ConversionHandler:
         the document last: until it exists nothing can reach the version, and once it
         does everything beneath it is there.
         """
-        version = await records.find_version(
-            self._database, job.document_id, job.version_id
-        )
+        with attempt.stage(STAGE_RECORD):
+            version = await records.find_version(
+                self._database, job.document_id, job.version_id
+            )
         if version is None:
-            version = await self._converted(job)
-        document = await records.create(
-            self._database,
-            job.request.document_for(job.document_id, version.created_at),
-        )
+            version = await self._converted(job, attempt)
+        with attempt.stage(STAGE_RECORD):
+            document = await records.create(
+                self._database,
+                job.request.document_for(job.document_id, version.created_at),
+            )
         return document, version
 
-    async def _converted(self, job: ConversionJob) -> models.Version:
+    async def _converted(self, job: ConversionJob, attempt: _Attempt) -> models.Version:
         """Convert the upload, and record the version it makes, with its sections' ids
         where there is a version before to carry them from.
 
@@ -192,6 +278,7 @@ class ConversionHandler:
             version_id=job.version_id,
             on_progress=self._reporting_on(job.file_id),
         )
+        attempt.converted = stored
         logger.info(
             "Converted file %s into document %s version %s: %d sections, %d images",
             job.file_id,
@@ -201,17 +288,18 @@ class ConversionHandler:
             stored.images,
         )
 
-        before = await self._replaced(job)
-        made = job.request.version_for(stored, _saved_at(before))
-        if before is not None:
-            made = dataclasses.replace(
-                made,
-                sections=await section_ids.of_new_version(
-                    self._database, before, stored.content, self._s3
-                ),
-                follows=before.id,
-            )
-        return await records.create_version(self._database, made)
+        with attempt.stage(STAGE_RECORD):
+            before = await self._replaced(job)
+            made = job.request.version_for(stored, _saved_at(before))
+            if before is not None:
+                made = dataclasses.replace(
+                    made,
+                    sections=await section_ids.of_new_version(
+                        self._database, before, stored.content, self._s3
+                    ),
+                    follows=before.id,
+                )
+            return await records.create_version(self._database, made)
 
     async def _replaced(self, job: ConversionJob) -> models.Version | None:
         """The version `job` replaces, as it is recorded: None for a guide's first."""

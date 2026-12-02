@@ -18,7 +18,7 @@ import pydantic
 import pytest
 
 from app.background import consumer, sqs
-from app.common import tracing
+from app.common import metrics, tracing
 from app.guidance import (
     conversion,
     guide_links,
@@ -99,6 +99,25 @@ def converts(mocker, job):
 
 
 @pytest.fixture
+def counted(mocker):
+    return mocker.patch.object(metrics, "counter")
+
+
+@pytest.fixture
+def timed(mocker):
+    return mocker.patch.object(metrics, "millis")
+
+
+def _durations(timed, name: str) -> list[tuple[float, dict[str, str]]]:
+    """The times sent under `name`, each with its dimensions."""
+    return [
+        (call.args[1], call.args[2])
+        for call in timed.await_args_list
+        if call.args[0] == name
+    ]
+
+
+@pytest.fixture
 def search() -> fake_search_index.InMemorySearchIndex:
     return fake_search_index.InMemorySearchIndex()
 
@@ -165,6 +184,55 @@ class TestConvertingAnUpload:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "complete"
         assert staged.promoted_at is not None
+
+    @pytest.mark.usefixtures("converts")
+    async def test_counts_the_save_and_times_the_conversion_by_size(
+        self, handler, body, counted, timed
+    ):
+        await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(conversion.SAVED_METRIC)
+        [(milliseconds, dimensions)] = _durations(timed, conversion.DURATION_METRIC)
+        assert dimensions == {"Size": "small"}
+        assert milliseconds >= 0
+
+    async def test_times_each_stage_of_the_conversion(
+        self, handler, body, converts, timed
+    ):
+        converts.return_value = dataclasses.replace(
+            converts.return_value,
+            stage_millis={"read": 5.0, "parse": 7.0, "store": 11.0},
+        )
+
+        await handler(body, last_delivery=False)
+
+        stages = {
+            dimensions["Stage"]: milliseconds
+            for milliseconds, dimensions in _durations(
+                timed, conversion.STAGE_DURATION_METRIC
+            )
+        }
+        assert list(stages) == ["read", "parse", "store", "record", "index"]
+        assert [stages["read"], stages["parse"], stages["store"]] == [5.0, 7.0, 11.0]
+        assert stages["record"] >= 0
+        assert stages["index"] >= 0
+
+    @pytest.mark.parametrize(
+        ("images", "size"),
+        [(0, "small"), (10, "small"), (11, "medium"), (50, "medium"), (51, "large")],
+    )
+    def test_puts_a_document_in_a_size_by_its_pictures(self, images, size):
+        assert conversion.size_of(images) == size
+
+    @pytest.mark.usefixtures("saved")
+    async def test_counts_a_save_an_earlier_delivery_converted_but_times_nothing(
+        self, handler, body, counted, timed
+    ):
+        """It only finishes the save, so there is no conversion to time or size."""
+        await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(conversion.SAVED_METRIC)
+        timed.assert_not_awaited()
 
     async def test_records_each_step_of_the_save_as_it_happens(
         self, handler, body, job, staging, converts
@@ -658,6 +726,33 @@ class TestAFailureRetryingCannotFix:
         assert staged.saving_status == "failed"
         assert staged.save_error == "422 no guide title"
 
+    @pytest.mark.usefixtures("converts")
+    async def test_is_counted_as_unfixable(self, handler, body, search, counted, timed):
+        search.failure = search_service.IndexRefusedError("422 no guide title")
+
+        await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(
+            conversion.FAILED_METRIC, 1, {"Outcome": "unfixable"}
+        )
+        timed.assert_not_awaited()
+
+    @pytest.mark.usefixtures("converts", "timed")
+    async def test_is_counted_when_it_cannot_be_recorded(
+        self, mocker, handler, body, staging, search, counted
+    ):
+        search.failure = search_service.IndexRefusedError("422 no guide title")
+        mocker.patch.object(
+            staging, "fail_saving", side_effect=RuntimeError("database unavailable")
+        )
+
+        with pytest.raises(RuntimeError):
+            await handler(body, last_delivery=False)
+
+        counted.assert_awaited_once_with(
+            conversion.FAILED_METRIC, 1, {"Outcome": "unfixable"}
+        )
+
 
 class TestAnyOtherFailure:
     """Raised, so the consumer leaves the message for SQS to deliver again."""
@@ -700,6 +795,40 @@ class TestAnyOtherFailure:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert staged.save_error == "database unavailable"
+
+    @pytest.mark.parametrize(
+        ("last_delivery", "outcome"),
+        [(False, "retrying"), (True, "final")],
+        ids=["retrying", "final"],
+    )
+    async def test_is_counted_by_whether_another_delivery_follows(
+        self, handler, body, converts, counted, timed, last_delivery, outcome
+    ):
+        converts.side_effect = RuntimeError("database unavailable")
+
+        with pytest.raises(RuntimeError):
+            await handler(body, last_delivery=last_delivery)
+
+        counted.assert_awaited_once_with(
+            conversion.FAILED_METRIC, 1, {"Outcome": outcome}
+        )
+        timed.assert_not_awaited()
+
+    @pytest.mark.usefixtures("timed")
+    async def test_on_its_last_delivery_is_counted_when_it_cannot_be_recorded(
+        self, mocker, handler, body, staging, converts, counted
+    ):
+        converts.side_effect = RuntimeError("database unavailable")
+        mocker.patch.object(
+            staging, "fail_saving", side_effect=RuntimeError("database unavailable")
+        )
+
+        with pytest.raises(RuntimeError):
+            await handler(body, last_delivery=True)
+
+        counted.assert_awaited_once_with(
+            conversion.FAILED_METRIC, 1, {"Outcome": "final"}
+        )
 
     @pytest.mark.parametrize("not_a_job", ["not json", '{"fileId": "f-1"}'])
     async def test_includes_a_message_that_is_not_a_job(self, handler, not_a_job):
