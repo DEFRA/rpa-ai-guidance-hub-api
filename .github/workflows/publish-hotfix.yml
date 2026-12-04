@@ -29,6 +29,6 @@ jobs:
           fetch-depth: 0
 
       - name: Publish Hot Fix
-        uses: DEFRA/cdp-build-action/build-hotfix@10141cebedff360cd6a088f647f7e8be52e20f53
+        uses: DEFRA/cdp-build-action/build-hotfix@c67a9479c68d8259423c256412f6e66657f7a631
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
