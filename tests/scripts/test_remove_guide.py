@@ -72,7 +72,10 @@ async def _guide(
     await records.create(
         database,
         models.Document(
-            id=guide_id, upload_id="upload", file_id="file", created_at=SAVED
+            id=guide_id,
+            upload_id=f"upload-{guide_id}",
+            file_id=f"file-{guide_id}",
+            created_at=SAVED,
         ),
     )
     return guide_id, versions
@@ -128,6 +131,7 @@ def _choice_for(target: str) -> link_choices.Target:
 
 @pytest.fixture
 async def database(mongo_database):
+    await records.ensure_indexes(mongo_database)
     await guide_links.ensure_indexes(mongo_database)
     return mongo_database
 
