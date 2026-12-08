@@ -8,18 +8,12 @@ from aws_embedded_metrics import storage_resolution
 from aws_embedded_metrics.environment import environment_detector, local_environment
 from aws_embedded_metrics.logger import metrics_logger_factory
 
-from app import config
 from app.common import metrics
 
 
-def _with_metrics(mocker, *, enabled: bool) -> None:
-    patched = config.get_config().model_copy(update={"enable_metrics": enabled})
-    mocker.patch.object(config, "get_config", return_value=patched)
-
-
 @pytest.fixture
-def enabled(mocker) -> None:
-    _with_metrics(mocker, enabled=True)
+def enabled(monkeypatch) -> None:
+    monkeypatch.setattr(metrics, "_enabled", True)  # noqa: FBT003
 
 
 @pytest.fixture
@@ -67,13 +61,24 @@ class TestEmittingAMetric:
 
 class TestMetricsSwitchedOff:
     @pytest.mark.parametrize(("emit", "_unit"), _EMITTERS.values(), ids=_EMITTERS)
-    async def test_sends_nothing(self, mocker, metrics_logger, emit, _unit):
-        _with_metrics(mocker, enabled=False)
+    async def test_sends_nothing(self, monkeypatch, metrics_logger, emit, _unit):
+        monkeypatch.setattr(metrics, "_enabled", False)  # noqa: FBT003
 
         await emit("GuidesSaved", 1)
 
         metrics_logger_factory.create_metrics_logger.assert_not_called()
         metrics_logger.flush_sync.assert_not_called()
+
+
+class TestConfigure:
+    def test_turns_sending_on_and_off(self, monkeypatch):
+        monkeypatch.setattr(metrics, "_enabled", False)  # noqa: FBT003
+
+        metrics.configure(enabled=True)
+        assert metrics._enabled is True
+
+        metrics.configure(enabled=False)
+        assert metrics._enabled is False
 
 
 @pytest.mark.usefixtures("enabled")
@@ -88,6 +93,14 @@ class TestAMetricThatCannotBeSent:
         [record] = caplog.records
         assert record.getMessage() == "Could not send metric GuidesSaved"
         assert record.exc_info is not None
+
+    async def test_does_not_stop_the_next_being_sent(self, metrics_logger):
+        metrics_logger.flush_sync.side_effect = [OSError("agent away"), None]
+
+        await metrics.counter("GuidesSaved")
+        await metrics.counter("GuidesSaved")
+
+        assert metrics_logger.flush_sync.call_count == 2  # noqa: PLR2004
 
 
 @pytest.mark.usefixtures("enabled")

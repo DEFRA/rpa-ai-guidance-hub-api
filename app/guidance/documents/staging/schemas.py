@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 # copied to the destination bucket" answer. Only these files carry an s3Key;
 # rejected ones (virus, wrong type...) and anything else have no S3 object.
 _FILE_STATUS_COMPLETE = "complete"
+_REJECTED = "rejected"
 _COMPLETE_TAG = "complete"
 _UNFINISHED_TAG = "unfinished"
 
@@ -90,6 +91,14 @@ class UploadCallbackPayload(pydantic.BaseModel):
             models.UploadedDocument(file_id=file.file_id, s3_key=file.s3_key)
             for file in self._files
             if isinstance(file, CompletedFile)
+        ]
+
+    def rejected_error_codes(self) -> list[str | None]:
+        """The error code of each file cdp-uploader refused, None for one with none."""
+        return [
+            file.error_code
+            for file in self._files
+            if isinstance(file, UnfinishedFile) and file.file_status == _REJECTED
         ]
 
 

@@ -1,47 +1,56 @@
-"""CloudWatch metrics in the Embedded Metric Format, with the same calls as
-`@defra/cdp-metrics`. Never raises, and is gated by ``ENABLE_METRICS``.
+"""CloudWatch metrics for CDP, in the Embedded Metric Format.
+
+The same calls as the UI's `@defra/cdp-metrics`: `counter`, `millis`, `gauge` and
+`timer`, each with optional dimensions. An entry point calls `configure` once;
+until then, and when it is off, every call does nothing. Sending never raises.
 
 Dimensions must have few values: never a term, user, guide, file or session id.
 """
-
-from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
 import time
-from typing import TYPE_CHECKING
+from collections.abc import AsyncIterator, Mapping
 
 from aws_embedded_metrics import storage_resolution
 from aws_embedded_metrics.logger import metrics_logger_factory
 
-from app import config
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
-
 logger = logging.getLogger(__name__)
 
+# CloudWatch units.
 COUNT = "Count"
 MILLISECONDS = "Milliseconds"
 NONE = "None"
+
+_enabled = False
+
+
+def configure(*, enabled: bool) -> None:
+    """Turn sending on or off; only entry points call this."""
+    global _enabled  # noqa: PLW0603
+
+    _enabled = enabled
 
 
 async def counter(
     name: str, value: float = 1, dimensions: Mapping[str, str] | None = None
 ) -> None:
+    """Count `value` occurrences of `name`."""
     await _emit(name, value, COUNT, dimensions)
 
 
 async def millis(
     name: str, value: float, dimensions: Mapping[str, str] | None = None
 ) -> None:
+    """Record a duration of `value` milliseconds."""
     await _emit(name, value, MILLISECONDS, dimensions)
 
 
 async def gauge(
     name: str, value: float, dimensions: Mapping[str, str] | None = None
 ) -> None:
+    """Record `value` as it is now, with no unit."""
     await _emit(name, value, NONE, dimensions)
 
 
@@ -49,6 +58,7 @@ async def gauge(
 async def timer(
     name: str, dimensions: Mapping[str, str] | None = None
 ) -> AsyncIterator[None]:
+    """Time the block in milliseconds, whether it finishes or raises."""
     started = time.perf_counter()
 
     try:
@@ -60,17 +70,21 @@ async def timer(
 async def _emit(
     name: str, value: float, unit: str, dimensions: Mapping[str, str] | None
 ) -> None:
-    if not config.get_config().enable_metrics:
+    """Send one metric with only the given dimensions, not the library's defaults.
+
+    Flushing can write to a socket, so it runs in a worker thread.
+    """
+    if not _enabled:
         return
 
     try:
         metrics_logger = metrics_logger_factory.create_metrics_logger()
-        # Replaces the library's default dimensions, as `@defra/cdp-metrics` does.
+
         metrics_logger.set_dimensions(dict(dimensions or {}))
         metrics_logger.put_metric(
             name, value, unit, storage_resolution.StorageResolution.STANDARD
         )
-        # Flushing can write to a socket, so keep it off the event loop.
+
         await asyncio.to_thread(metrics_logger.flush_sync)
     except Exception:
         logger.warning("Could not send metric %s", name, exc_info=True)
