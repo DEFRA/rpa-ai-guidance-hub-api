@@ -1045,10 +1045,14 @@ class TestReadingADocumentBack:
         known = mocker.patch.object(
             records, "guides_known_by", return_value={canonical: linked}
         )
+        # No maintainer chose a guide for it: the stand-in database keeps no choices.
+        mocker.patch.object(router.links.link_choices, "of", return_value={})
 
         response = client.get(f"/guides/{DOCUMENT}/content")
 
-        assert response.text == f"Fill in [the form](/guides/{linked})."
+        assert (
+            response.text == f"Fill in [the form](/guides/{linked}?link={VERSION}.1)."
+        )
         assert known.await_args.args[1] == {canonical}
 
     def test_the_content_of_a_document_that_never_was(self, client):

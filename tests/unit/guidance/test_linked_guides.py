@@ -5,7 +5,7 @@ All fixture text is invented.
 
 from __future__ import annotations
 
-from app.guidance import ids, linked_guides
+from app.guidance import ids, link_targets, linked_guides
 
 FORM = (
     "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/The%20Claim%20Form.docx"
@@ -15,13 +15,16 @@ FORM_CANONICAL = (
     "https://example.sharepoint.com/teams/team1234/claims/the%20claim%20form.docx"
 )
 OTHER = "https://example.sharepoint.com/:w:/r/teams/Team1234/Claims/Other.docx?d=w2"
+FOLDER = "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims/General"
 GUIDE = ids.new_document_id()
-PAGE = f"/guides/{GUIDE}"
+PAGE = f"/guides/{GUIDE}?link=version-1.2"
 
 
 def _pointed(markdown: str) -> str:
+    """`markdown`, with each link to the form pointed at GUIDE."""
     links = linked_guides.document_links(markdown)
-    return linked_guides.pointed_at(markdown, links, {FORM_CANONICAL: GUIDE})
+    pages = [PAGE if link.canonical_link == FORM_CANONICAL else None for link in links]
+    return linked_guides.pointed_at(markdown, links, pages)
 
 
 class TestTheLinksToDocumentsInAGuide:
@@ -38,6 +41,16 @@ class TestTheLinksToDocumentsInAGuide:
         assert [link.canonical_link for link in links] == [
             FORM_CANONICAL,
             FORM_CANONICAL,
+        ]
+
+    def test_take_in_folders_with_their_kind_and_words(self):
+        """A choice for a folder link depends on its words."""
+        links = linked_guides.document_links(
+            f"Use the [Claim Checks Guide]({FOLDER}).\n"
+        )
+
+        assert [(link.kind, link.text, link.picture) for link in links] == [
+            (link_targets.Kind.FOLDER, "Claim Checks Guide", None)
         ]
 
 
@@ -98,6 +111,21 @@ class TestALinkToAGuideInTheHub:
         )
 
 
+class TestEachLink:
+    def test_goes_to_its_own_guide_whatever_another_to_the_same_address_does(self):
+        """Two links to one folder can mean two of the guides in it."""
+        markdown = (
+            f"Use the [Claim Checks Guide]({FOLDER}), then [Reductions]({FOLDER}).\n"
+        )
+        links = linked_guides.document_links(markdown)
+
+        pointed = linked_guides.pointed_at(markdown, links, [PAGE, None])
+
+        assert pointed == (
+            f"Use the [Claim Checks Guide]({PAGE}), then [Reductions]({FOLDER}).\n"
+        )
+
+
 class TestWhatIsLeftAsItIs:
     def test_a_link_to_a_document_that_is_no_guide_in_the_hub(self):
         markdown = f"See [the other]({OTHER}).\n"
@@ -109,4 +137,4 @@ class TestWhatIsLeftAsItIs:
 
         links = linked_guides.document_links(markdown)
 
-        assert linked_guides.pointed_at(markdown, links, {}) == markdown
+        assert linked_guides.pointed_at(markdown, links, [None]) == markdown

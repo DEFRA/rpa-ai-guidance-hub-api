@@ -294,6 +294,16 @@ class TestALink:
     def test_a_picture_is_not_a_link(self):
         assert reading.links_of("![](a3f9.png)") == []
 
+    def test_holding_a_picture_has_the_pictures_address(self):
+        link = _only_link(
+            "[![Claim checks](../assets/0a1b2c.png)](https://example.com)"
+        )
+
+        assert (link.text, link.picture) == ("", "../assets/0a1b2c.png")
+
+    def test_of_words_alone_has_no_picture(self):
+        assert _only_link("[The form](https://example.com)").picture is None
+
 
 class TestAColourSpanAndALink:
     def test_a_colour_span_is_not_a_link(self):

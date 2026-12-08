@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime as dt
+import uuid
 
 import pytest
 
@@ -63,7 +64,7 @@ def _version(
 
 
 class TestAVersionsLinks:
-    async def test_are_those_to_a_named_word_document_with_where_each_is(
+    async def test_are_those_to_a_named_word_document_or_a_folder_with_where_each_is(
         self, database
     ):
         version = _version()
@@ -76,6 +77,7 @@ class TestAVersionsLinks:
         ] == [
             (1, None, 1, "the guide index"),
             (2, INTRODUCTION, 1, "the claim form"),
+            (6, CHECKS, 3, "the claims folder"),
             (7, CHECKS, 4, "the form again"),
         ]
 
@@ -97,6 +99,7 @@ class TestAVersionsLinks:
             None,
             kept.sections["1-introduction"].id,
             kept.sections["2-checks"].id,
+            kept.sections["2-checks"].id,
         ]
 
     async def test_keep_the_link_as_written_and_its_canonical_form(self, database):
@@ -117,7 +120,7 @@ class TestAVersionsLinks:
         await guide_links.keep(database, version, MARKDOWN)
         await guide_links.keep(database, version, MARKDOWN)
 
-        assert len(await guide_links.links_of(database, version.document_id)) == 3
+        assert len(await guide_links.links_of(database, version.document_id)) == 4
 
     async def test_are_none_for_a_guide_without_such_links(self, database):
         version = _version()
@@ -218,7 +221,7 @@ class TestANewVersion:
         await guide_links.keep(database, version, MARKDOWN)
         await guide_links.keep(database, _version(version.document_id), "No links.")
 
-        assert len(await guide_links.links_of(database, other.document_id)) == 3
+        assert len(await guide_links.links_of(database, other.document_id)) == 4
 
 
 class TestTheGuidesThatLinkToADocument:
@@ -253,3 +256,134 @@ async def _uses_of_the_canonical_link_index(database) -> int:
             return index["accesses"]["ops"]
     message = "No index on links.canonicalLink"
     raise AssertionError(message)
+
+
+class TestALinksWords:
+    """Two links to one folder that mean one document, whatever their words' form."""
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            pytest.param("claim checks guide", id="in another case"),
+            pytest.param(" Claim  Checks\nGuide ", id="spaced another way"),
+            pytest.param("Claim Checks Guide,", id="with a comma after"),
+            pytest.param("‘Claim Checks Guide’", id="in quotation marks"),
+            pytest.param("Claim Checks Guide.docx", id="with the file's ending"),
+            pytest.param("Claim Checks Guide.docx.", id="with the ending and a stop"),
+            pytest.param(
+                "Claim Checks Guide .docx", id="with a space before the ending"
+            ),
+            pytest.param("‘ Claim Checks Guide ’", id="spaced inside quotation marks"),
+        ],
+    )
+    def test_are_evened_out(self, words):
+        assert guide_links.evened_words(words) == guide_links.evened_words(
+            "Claim Checks Guide"
+        )
+
+    @pytest.mark.parametrize(
+        "dash", ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212"]
+    )
+    def test_take_any_dash_as_a_hyphen(self, dash):
+        assert guide_links.evened_words(f"Claim {dash} Checks") == "claim - checks"
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            pytest.param("Claim Checks Guide 2", id="with a word more"),
+            pytest.param("Claim - Checks Guide", id="with a dash between words"),
+            pytest.param("Claim Checks.docx Guide", id="with the ending inside"),
+        ],
+    )
+    def test_differ_where_the_words_differ(self, words):
+        assert guide_links.evened_words(words) != guide_links.evened_words(
+            "Claim Checks Guide"
+        )
+
+
+class TestGuidesKeptBeforeFoldersWere:
+    """At startup, each guide whose links were kept by an earlier reading, or never
+    kept, is read again from its latest version's stored content."""
+
+    @pytest.fixture
+    async def guides(self, database, mocker):
+        """No guides but those a case makes, and their content as `stored` holds it
+        by its address."""
+        for collection in (records.DOCUMENTS, records.VERSIONS):
+            await database[collection].delete_many({})
+        stored: dict[str, str | None] = {}
+        read = mocker.patch.object(
+            guide_links.store,
+            "read",
+            side_effect=lambda url, **_: (
+                None if stored.get(url) is None else stored[url].encode()
+            ),
+        )
+        return stored, read
+
+    async def test_get_their_folder_links_kept(self, database, guides):
+        stored, _ = guides
+        version = await _saved(database, stored, MARKDOWN)
+        await guide_links.keep(database, version, MARKDOWN)
+        await database[guide_links.GUIDE_LINKS].update_one(
+            {"_id": version.document_id},
+            {"$set": {"links": []}, "$unset": {"reading": ""}},
+        )
+
+        await guide_links.refresh_out_of_date(database, s3_client=None)
+
+        links = await guide_links.links_of(database, version.document_id)
+        assert "the claims folder" in [link.text for link in links]
+
+    async def test_get_their_links_kept_when_none_were(self, database, guides):
+        stored, _ = guides
+        version = await _saved(database, stored, MARKDOWN)
+
+        await guide_links.refresh_out_of_date(database, s3_client=None)
+
+        links = await guide_links.links_of(database, version.document_id)
+        assert [link.text for link in links] == [
+            "the guide index",
+            "the claim form",
+            "the claims folder",
+            "the form again",
+        ]
+
+    async def test_pass_over_a_guide_whose_content_is_missing(self, database, guides):
+        stored, _ = guides
+        missing = await _saved(database, stored, None)
+        kept = await _saved(database, stored, MARKDOWN)
+
+        await guide_links.refresh_out_of_date(database, s3_client=None)
+
+        assert await guide_links.links_of(database, missing.document_id) == []
+        assert await guide_links.links_of(database, kept.document_id) != []
+
+    async def test_leave_a_guide_kept_by_this_reading_unread(self, database, guides):
+        stored, read = guides
+        version = await _saved(database, stored, MARKDOWN)
+        await guide_links.keep(database, version, MARKDOWN)
+
+        await guide_links.refresh_out_of_date(database, s3_client=None)
+
+        read.assert_not_called()
+
+
+async def _saved(database, stored, markdown: str | None) -> models.Version:
+    """A guide in the hub with one version, whose stored content is `markdown`."""
+    version = dataclasses.replace(
+        _version(), content_url=f"s3://docs/{ids.new_version_id()}/content.md"
+    )
+    stored[version.content_url] = markdown
+    await records.create_version(database, version)
+    await records.create(
+        database,
+        models.Document(
+            id=version.document_id,
+            upload_id=ids.UploadId(str(uuid.uuid4())),
+            file_id=ids.FileId(str(uuid.uuid4())),
+            metadata={},
+            created_at=SAVED,
+        ),
+    )
+    return version

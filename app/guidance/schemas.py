@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 import pydantic
 
-from app.guidance import ids, models, source_links
+from app.guidance import ids, link_targets, links, models, source_links
 
 # The digits a version number is written in: ASCII only, where `str.isdigit` would
 # also take superscripts and other scripts' digits.
@@ -323,6 +323,100 @@ class DocumentPage(pydantic.BaseModel):
             items=[DocumentSummary.from_model(item) for item in page.items],
             nextCursor=page.next_cursor,
             counts=counts_from_model(page.counts),
+        )
+
+
+class ListedLink(pydantic.BaseModel):
+    """A link to a document or a folder, by its id, the address the guide's content
+    gives it, its kind, its words and the picture it holds, if any: a reader pairs it
+    with a link it shows by the address and the words, or the picture for a link with
+    no words, whatever their order."""
+
+    id: str
+    href: str
+    kind: link_targets.Kind
+    text: str
+    picture: str | None
+
+
+class GuideLinks(pydantic.BaseModel):
+    """A guide's links to documents and folders, in order, and the version they are
+    of: a reader pairs them only with that version, as a save records a version's links
+    after the version itself. None when there are none."""
+
+    version_id: ids.VersionId | None = pydantic.Field(alias="versionId")
+    items: list[ListedLink]
+
+    @classmethod
+    def from_models(cls, found: list[links.ListedLink]) -> GuideLinks:
+        return cls(
+            versionId=found[0].link.version_id if found else None,
+            items=[
+                ListedLink(
+                    id=listed.link.id,
+                    href=listed.href,
+                    kind=listed.link.kind,
+                    text=listed.link.text,
+                    picture=listed.link.picture,
+                )
+                for listed in found
+            ],
+        )
+
+
+class LinkedGuide(pydantic.BaseModel):
+    """The guide in the hub that a link goes to, and why."""
+
+    guide_id: ids.DocumentId = pydantic.Field(alias="guideId")
+    title: str | None
+    because: links.Because
+
+    @classmethod
+    def of(cls, linked: links.LinkedGuide | None) -> LinkedGuide | None:
+        if linked is None:
+            return None
+        return cls(guideId=linked.id, title=linked.title, because=linked.because)
+
+
+class NewChoice(pydantic.BaseModel):
+    """The guide in the hub a maintainer chooses for a link."""
+
+    guide_id: ids.DocumentId = pydantic.Field(alias="guideId")
+
+
+class Reach(pydantic.BaseModel):
+    """How many links, in how many guides, a choice for one of them changes."""
+
+    links: int
+    guides: int
+
+
+class LinkNow(pydantic.BaseModel):
+    """A link in a guide's latest version that names a document or a folder: its kind
+    as its address shows it, its words, the link as written, the file or folder it
+    names (none for a Document ID link that names none), the guide in the hub it goes
+    to instead, if any, and how far a choice for it would reach."""
+
+    id: str
+    kind: link_targets.Kind
+    text: str
+    link: str
+    file_name: str | None = pydantic.Field(alias="fileName")
+    goes_to: LinkedGuide | None = pydantic.Field(alias="goesTo")
+    matched: LinkedGuide | None
+    reach: Reach
+
+    @classmethod
+    def from_model(cls, now: links.LinkNow) -> LinkNow:
+        return cls(
+            id=now.link.id,
+            kind=now.link.kind,
+            text=now.link.text,
+            link=now.link.source_link,
+            fileName=now.link.file_name,
+            goesTo=LinkedGuide.of(now.goes_to),
+            matched=LinkedGuide.of(now.matched),
+            reach=Reach(links=now.reach.links, guides=now.reach.guides),
         )
 
 

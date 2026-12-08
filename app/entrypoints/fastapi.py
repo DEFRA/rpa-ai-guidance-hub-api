@@ -11,10 +11,12 @@ import pymongo.asynchronous.database
 import uvicorn
 
 from app import config as app_config
+from app.admin import router as admin_router
+from app.admin import tasks as admin_tasks
 from app.auth import service as auth_service
 from app.background import consumer, sqs
 from app.common import aws, log_utils, metrics, mongo, mongo_timeouts, s3, tracing
-from app.guidance import conversion, guide_links, records, service
+from app.guidance import conversion, guide_links, link_choices, records, service
 from app.guidance import router as guidance_router
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import store as staging_store
@@ -46,12 +48,19 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
     await records.ensure_indexes(database)
     await user_records.ensure_indexes(database)
     await guide_links.ensure_indexes(database)
+    await link_choices.ensure_indexes(database)
     await user_records.convert_pins_kept_as_ids(database)
 
-    working = _working_the_queue(application, database)
+    s3_client = s3.get_s3_client()
+    # In the background, as it reads every such guide's content: no request waits.
+    admin_tasks.start(guide_links.refresh_out_of_date, database, s3_client)
+
+    working = _working_the_queue(application, database, s3_client)
     try:
         yield
     finally:
+        # Before Mongo closes: a rebuild reads from it.
+        await admin_tasks.cancel_all()
         await working.stop()
         if client:
             await client.close()
@@ -61,6 +70,7 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
 def _working_the_queue(
     application: fastapi.FastAPI,
     database: pymongo.asynchronous.database.AsyncDatabase,
+    s3_client: Any,
 ) -> consumer.Consumer:
     """Start converting uploads off the queue, and send requests' jobs to it."""
     config = app_config.get_config()
@@ -69,7 +79,6 @@ def _working_the_queue(
     queue = sqs.SqsQueue(
         sqs.client(), url, polling_threads=config.conversions_concurrency
     )
-    s3_client = s3.get_s3_client()
     handler = conversion.ConversionHandler(
         database,
         staging_store.MongoStagingStore(database, config.staging_retention_seconds),
@@ -126,6 +135,7 @@ protected_routes.include_router(users_router.router)
 protected_routes.include_router(preferences_router.router)
 protected_routes.include_router(search_router.router)
 protected_routes.include_router(search_router.titles_router)
+protected_routes.include_router(admin_router.router)
 
 app.include_router(health_router.router)
 app.include_router(staging_router.callback_router)

@@ -34,9 +34,18 @@ def test_lifespan(mocker):
     ensure_link_indexes = mocker.patch(
         "app.guidance.guide_links.ensure_indexes", mocker.AsyncMock()
     )
+    # And the one that keeps one maintainer's choice for each link target.
+    ensure_choice_indexes = mocker.patch(
+        "app.guidance.link_choices.ensure_indexes", mocker.AsyncMock()
+    )
     # And pins kept as guide ids become pins, before a request reads one.
     convert_pins = mocker.patch(
         "app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock()
+    )
+    # And, in the background, the links of guides kept by an earlier reading are read
+    # again.
+    refresh_links = mocker.patch(
+        "app.guidance.guide_links.refresh_out_of_date", mocker.AsyncMock()
     )
 
     with fastapi.testclient.TestClient(app.entrypoints.fastapi.app):
@@ -44,7 +53,9 @@ def test_lifespan(mocker):
         ensure_indexes.assert_awaited_once()
         ensure_user_indexes.assert_awaited_once()
         ensure_link_indexes.assert_awaited_once()
+        ensure_choice_indexes.assert_awaited_once()
         convert_pins.assert_awaited_once()
+        refresh_links.assert_called_once()
 
     mock_mongo_client.close.assert_awaited_once()
 
@@ -57,7 +68,9 @@ def _a_lifespan_with_no_database(mocker):
     mocker.patch("app.guidance.records.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.users.records.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.guidance.guide_links.ensure_indexes", mocker.AsyncMock())
+    mocker.patch("app.guidance.link_choices.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock())
+    mocker.patch("app.guidance.guide_links.refresh_out_of_date", mocker.AsyncMock())
 
 
 def test_lifespan_works_the_queue(mocker, aws_at_startup):
@@ -77,6 +90,27 @@ def test_lifespan_works_the_queue(mocker, aws_at_startup):
     assert consumer_class.call_args.kwargs["concurrency"] == concurrency
     aws_at_startup.get_s3_client.assert_called_once()
     consumer_class.return_value.stop.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("aws_at_startup")
+def test_lifespan_cancels_admin_tasks_before_closing_mongo(mocker):
+    """A rebuild cut short by a restart is asked for again, and it reads from Mongo,
+    so it stops before Mongo closes. That it cancels what runs is shown in
+    `tests/admin/test_tasks.py`."""
+    _a_lifespan_with_no_database(mocker)
+    mongo_client = mocker.AsyncMock()
+    mocker.patch("app.common.mongo.get_mongo_client", return_value=mongo_client)
+    order: list[str] = []
+    cancelled = mocker.patch(
+        "app.admin.tasks.cancel_all",
+        mocker.AsyncMock(side_effect=lambda: order.append("tasks cancelled")),
+    )
+    mongo_client.close.side_effect = lambda: order.append("mongo closed")
+
+    with fastapi.testclient.TestClient(app.entrypoints.fastapi.app):
+        cancelled.assert_not_awaited()
+
+    assert order == ["tasks cancelled", "mongo closed"]
 
 
 def test_lifespan_refuses_to_start_without_aws_credentials(mocker, aws_at_startup):

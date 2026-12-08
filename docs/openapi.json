@@ -26,6 +26,15 @@
         "title": "AddOperation",
         "type": "object"
       },
+      "Because": {
+        "description": "Why a link goes to a guide in the hub.",
+        "enum": [
+          "source-link",
+          "choice"
+        ],
+        "title": "Because",
+        "type": "string"
+      },
       "BookmarkedGuides": {
         "description": "The guides bookmarked to the user's cases, each once, as `GET /guides` lists\nthem, and each filter's values among them with their counts.",
         "properties": {
@@ -280,6 +289,36 @@
         "title": "DocumentSummary",
         "type": "object"
       },
+      "GuideLinks": {
+        "description": "A guide's links to documents and folders, in order, and the version they are\nof: a reader pairs them only with that version, as a save records a version's links\nafter the version itself. None when there are none.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ListedLink"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
+          }
+        },
+        "required": [
+          "versionId",
+          "items"
+        ],
+        "title": "GuideLinks",
+        "type": "object"
+      },
       "GuideMatches": {
         "description": "Where the words are in the version searched: in each section holding them, in\nthe guide's order.",
         "properties": {
@@ -375,6 +414,156 @@
         "type": "object"
       },
       "JsonValue": {},
+      "Kind": {
+        "enum": [
+          "word-document",
+          "document-id",
+          "folder",
+          "sharepoint-other",
+          "external",
+          "internal",
+          "network-share"
+        ],
+        "title": "Kind",
+        "type": "string"
+      },
+      "LinkNow": {
+        "description": "A link in a guide's latest version that names a document or a folder: its kind\nas its address shows it, its words, the link as written, the file or folder it\nnames (none for a Document ID link that names none), the guide in the hub it goes\nto instead, if any, and how far a choice for it would reach.",
+        "properties": {
+          "fileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "goesTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "link",
+          "fileName",
+          "goesTo",
+          "matched",
+          "reach"
+        ],
+        "title": "LinkNow",
+        "type": "object"
+      },
+      "LinkedGuide": {
+        "description": "The guide in the hub that a link goes to, and why.",
+        "properties": {
+          "because": {
+            "$ref": "#/components/schemas/Because"
+          },
+          "guideId": {
+            "format": "uuid",
+            "title": "Guideid",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "guideId",
+          "title",
+          "because"
+        ],
+        "title": "LinkedGuide",
+        "type": "object"
+      },
+      "ListedLink": {
+        "description": "A link to a document or a folder, by its id, the address the guide's content\ngives it, its kind, its words and the picture it holds, if any: a reader pairs it\nwith a link it shows by the address and the words, or the picture for a link with\nno words, whatever their order.",
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "href",
+          "kind",
+          "text",
+          "picture"
+        ],
+        "title": "ListedLink",
+        "type": "object"
+      },
       "Match": {
         "description": "Where the words match in a text, from `start` up to `end`, and the words there\nas the text has them.",
         "properties": {
@@ -423,6 +612,21 @@
           "from"
         ],
         "title": "MoveOperation",
+        "type": "object"
+      },
+      "NewChoice": {
+        "description": "The guide in the hub a maintainer chooses for a link.",
+        "properties": {
+          "guideId": {
+            "format": "uuid",
+            "title": "Guideid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guideId"
+        ],
+        "title": "NewChoice",
         "type": "object"
       },
       "NewDocument": {
@@ -996,6 +1200,55 @@
           }
         },
         "title": "Preferences",
+        "type": "object"
+      },
+      "Reach": {
+        "description": "How many links, in how many guides, a choice for one of them changes.",
+        "properties": {
+          "guides": {
+            "title": "Guides",
+            "type": "integer"
+          },
+          "links": {
+            "title": "Links",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "links",
+          "guides"
+        ],
+        "title": "Reach",
+        "type": "object"
+      },
+      "RebuildRequest": {
+        "additionalProperties": false,
+        "description": "Who asked for the rebuild: the hub user the UI vouches for. It is for the log\nonly.",
+        "properties": {
+          "requestedBy": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Requestedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestedBy"
+        ],
+        "title": "RebuildRequest",
+        "type": "object"
+      },
+      "RebuildStarted": {
+        "description": "The rebuild has been started, not finished: how it went is in the log.",
+        "properties": {
+          "status": {
+            "const": "started",
+            "default": "started",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "RebuildStarted",
         "type": "object"
       },
       "RecentlyOpened": {
@@ -1604,6 +1857,53 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/search-index/rebuild": {
+      "post": {
+        "description": "Give the search service every guide's latest version again, as a save does. It\ndeletes nothing first, and answers at once: the log says how it went.",
+        "operationId": "rebuild_search_index_admin_search_index_rebuild_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rebuild Search Index",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/guides": {
       "get": {
         "description": "The documents there are, a page at a time, in order of when each last\nchanged, with each filter's values and how many guides have each.\n\nFilters take values from the reference data and can be repeated. `no_scheme`\nchooses the guides specific to no scheme, beside any `scheme`s chosen. Follow\n`nextCursor` for the next page; it is null on the last.",
@@ -2124,6 +2424,237 @@
           }
         ],
         "summary": "Read Content",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links": {
+      "get": {
+        "description": "The guide's links to documents and folders in its latest version, in order; none\nfor a guide whose links were never recorded.",
+        "operationId": "read_links_guides__document_id__links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuideLinks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Links",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links/{link_id}": {
+      "get": {
+        "description": "A link to a document or a folder in the guide's latest version, and where it\ngoes now.",
+        "operationId": "read_link_guides__document_id__links__link_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Link",
+        "tags": [
+          "guides"
+        ]
+      }
+    },
+    "/guides/{document_id}/links/{link_id}/choice": {
+      "delete": {
+        "description": "Send the link, and every other its choice reached, where it went before the\nchoice. Answers where the link goes now.",
+        "operationId": "remove_choice_for_link_guides__document_id__links__link_id__choice_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Choice For Link",
+        "tags": [
+          "guides"
+        ]
+      },
+      "put": {
+        "description": "Send the link, and every other link to its document, or to its folder with its\nwords, in every guide, to the guide chosen. Answers where the link goes now.",
+        "operationId": "choose_for_link_guides__document_id__links__link_id__choice_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Choose For Link",
         "tags": [
           "guides"
         ]

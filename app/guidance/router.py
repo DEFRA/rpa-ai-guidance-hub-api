@@ -19,7 +19,16 @@ from fastapi.concurrency import run_in_threadpool
 
 from app import config
 from app.common import mongo, s3, tracing
-from app.guidance import conversion, ids, linked_guides, records, schemas, service
+from app.guidance import (
+    conversion,
+    guide_links,
+    ids,
+    linked_guides,
+    links,
+    records,
+    schemas,
+    service,
+)
 from app.guidance.documents import store
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
@@ -290,6 +299,72 @@ async def read_document(
     return await _answered(database, document_id)
 
 
+@router.get("/{document_id}/links")
+async def read_links(
+    document_id: ids.DocumentId, database: Database
+) -> schemas.GuideLinks:
+    """The guide's links to documents and folders in its latest version, in order; none
+    for a guide whose links were never recorded."""
+    return schemas.GuideLinks.from_models(await links.listed(database, document_id))
+
+
+@router.put("/{document_id}/links/{link_id}/choice")
+async def choose_for_link(
+    document_id: ids.DocumentId,
+    link_id: str,
+    choice: schemas.NewChoice,
+    database: Database,
+) -> schemas.LinkNow:
+    """Send the link, and every other link to its document, or to its folder with its
+    words, in every guide, to the guide chosen. Answers where the link goes now."""
+    try:
+        now = await links.choose(database, document_id, link_id, choice.guide_id)
+    except links.NoSuchLinkError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    except links.NoSuchGuideError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(missing),
+        ) from missing
+    except links.MatchedLinkError as matched:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_409_CONFLICT, detail=str(matched)
+        ) from matched
+    return schemas.LinkNow.from_model(now)
+
+
+@router.delete("/{document_id}/links/{link_id}/choice")
+async def remove_choice_for_link(
+    document_id: ids.DocumentId, link_id: str, database: Database
+) -> schemas.LinkNow:
+    """Send the link, and every other its choice reached, where it went before the
+    choice. Answers where the link goes now."""
+    try:
+        now = await links.remove_choice(database, document_id, link_id)
+    except (links.NoSuchLinkError, links.NoChoiceError) as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    return schemas.LinkNow.from_model(now)
+
+
+@router.get("/{document_id}/links/{link_id}")
+async def read_link(
+    document_id: ids.DocumentId, link_id: str, database: Database
+) -> schemas.LinkNow:
+    """A link to a document or a folder in the guide's latest version, and where it
+    goes now."""
+    try:
+        now = await links.find(database, document_id, link_id)
+    except links.NoSuchLinkError as missing:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=str(missing)
+        ) from missing
+    return schemas.LinkNow.from_model(now)
+
+
 @router.get(
     "/{document_id}/content", response_class=fastapi.responses.PlainTextResponse
 )
@@ -326,11 +401,20 @@ async def read_content(
         )
 
     markdown = content.decode("utf-8")
-    links = await run_in_threadpool(linked_guides.document_links, markdown)
-    known = await records.guides_known_by(
-        database, {link.canonical_link for link in links}
+    found = await run_in_threadpool(linked_guides.document_links, markdown)
+    going = await links.destinations(database, found)
+    return linked_guides.pointed_at(
+        markdown,
+        found,
+        [
+            None
+            if destination is None
+            else linked_guides.page_of(
+                destination.guide_id, guide_links.link_id(version.id, link.position)
+            )
+            for link, destination in zip(found, going, strict=True)
+        ],
     )
-    return linked_guides.pointed_at(markdown, links, known)
 
 
 @router.get("/{document_id}/assets/{name}")
