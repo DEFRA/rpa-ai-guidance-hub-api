@@ -12,32 +12,37 @@ def counted(mocker):
 
 
 class TestRejected:
-    @pytest.mark.parametrize("code", ["FILE_VIRUS", "FILE_INVALID_TYPE"])
-    async def test_is_counted_by_the_uploaders_code(self, counted, code):
+    @pytest.mark.parametrize(
+        ("code", "reason"),
+        [
+            ("FILE_VIRUS", "virus"),
+            ("FILE_EMPTY", "invalid"),
+            ("FILE_TOO_LARGE", "invalid"),
+            ("FILE_INVALID_TYPE", "invalid"),
+            ("FILE_UPLOAD_FAILED", "failed"),
+            ("FILE_DOWNLOAD_FAILED", "failed"),
+        ],
+    )
+    async def test_is_counted_by_the_reason_for_the_uploaders_code(
+        self, counted, code, reason
+    ):
         await upload_metrics.rejected(code)
 
         counted.assert_awaited_once_with(
-            upload_metrics.REJECTED_METRIC, 1, {"ErrorCode": code}
-        )
-
-    async def test_with_no_code_is_counted_as_unknown(self, counted):
-        await upload_metrics.rejected(None)
-
-        counted.assert_awaited_once_with(
-            upload_metrics.REJECTED_METRIC, 1, {"ErrorCode": "UNKNOWN"}
+            upload_metrics.REJECTED_METRIC, 1, {"Reason": reason}
         )
 
     @pytest.mark.parametrize(
         "code",
-        ["not a code", "file_virus", "", "X" * 41, "FILE-VIRUS"],
-        ids=["spaces", "lower case", "empty", "long", "hyphen"],
+        [None, "", "FILE_VIRUS_1", "file_virus", "not a code"],
+        ids=["none", "empty", "unknown code", "lower case", "spaces"],
     )
-    async def test_with_a_code_of_an_unexpected_shape_is_counted_as_other(
+    async def test_with_no_code_or_one_we_do_not_know_is_counted_as_failed(
         self, counted, code
     ):
-        """Whatever the uploader sends is not made a dimension value as it stands."""
+        """Whatever the uploader sends is never made a dimension value itself."""
         await upload_metrics.rejected(code)
 
         counted.assert_awaited_once_with(
-            upload_metrics.REJECTED_METRIC, 1, {"ErrorCode": "OTHER"}
+            upload_metrics.REJECTED_METRIC, 1, {"Reason": "failed"}
         )

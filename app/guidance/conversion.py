@@ -110,6 +110,9 @@ class _Attempt:
             )
 
     async def count_saved(self, started: float) -> None:
+        # Measured first, so the time taken sending metrics is not counted in it.
+        elapsed = (time.perf_counter() - started) * 1000
+
         await metrics.counter(SAVED_METRIC)
 
         if self.converted is None:
@@ -120,9 +123,7 @@ class _Attempt:
             await metrics.millis(STAGE_DURATION_METRIC, milliseconds, {"Stage": name})
 
         await metrics.millis(
-            DURATION_METRIC,
-            (time.perf_counter() - started) * 1000,
-            {"Size": size_of(self.converted.images)},
+            DURATION_METRIC, elapsed, {"Size": size_of(self.converted.images)}
         )
 
 

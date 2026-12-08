@@ -12,6 +12,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Mapping
+from concurrent import futures
 
 from aws_embedded_metrics import storage_resolution
 from aws_embedded_metrics.logger import metrics_logger_factory
@@ -24,6 +25,11 @@ MILLISECONDS = "Milliseconds"
 NONE = "None"
 
 _enabled = False
+
+# Sends run on a thread of their own, not the pool `asyncio.to_thread` shares with
+# S3 and SQS calls. The library sends over one socket with no timeout, so an agent
+# that stops reading would hold every send's thread; it holds only this one.
+_sender = futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics")
 
 
 def configure(*, enabled: bool) -> None:
@@ -70,10 +76,7 @@ async def timer(
 async def _emit(
     name: str, value: float, unit: str, dimensions: Mapping[str, str] | None
 ) -> None:
-    """Send one metric with only the given dimensions, not the library's defaults.
-
-    Flushing can write to a socket, so it runs in a worker thread.
-    """
+    """Send one metric with only the given dimensions, not the library's defaults."""
     if not _enabled:
         return
 
@@ -85,6 +88,8 @@ async def _emit(
             name, value, unit, storage_resolution.StorageResolution.STANDARD
         )
 
-        await asyncio.to_thread(metrics_logger.flush_sync)
+        await asyncio.get_running_loop().run_in_executor(
+            _sender, metrics_logger.flush_sync
+        )
     except Exception:
         logger.warning("Could not send metric %s", name, exc_info=True)

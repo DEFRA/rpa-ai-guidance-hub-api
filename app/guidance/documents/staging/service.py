@@ -37,9 +37,11 @@ class StagingService:
             await upload_metrics.parsed(upload_metrics.Parse.ERROR)
             raise
 
+        elapsed = (time.perf_counter() - started) * 1000
+
         if parsed:
             await upload_metrics.parsed(upload_metrics.Parse.PARSED)
-            await upload_metrics.parse_duration((time.perf_counter() - started) * 1000)
+            await upload_metrics.parse_duration(elapsed)
         else:
             await upload_metrics.parsed(upload_metrics.Parse.INVALID)
 

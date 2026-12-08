@@ -504,7 +504,7 @@ that succeeded, as a failure's time says nothing about how long converting takes
 | Metric | Unit | Dimensions | When |
 |---|---|---|---|
 | `UploadCallback` | Count | `Result`: `accepted`, `duplicate` or `empty` | Each file in a callback from cdp-uploader: claimed and its check started, already claimed, or (`empty`, once for the callback) no completed file in it |
-| `UploadRejected` | Count | `ErrorCode`: cdp-uploader's code, such as `FILE_VIRUS` or `FILE_INVALID_TYPE`; `UNKNOWN` for none and `OTHER` for one of an unexpected shape | A file cdp-uploader refused |
+| `UploadRejected` | Count | `Reason`: `virus`; `invalid` (empty, too large or the wrong type); `failed` (cdp-uploader could not take it, or gave no code or one we do not know) | A file cdp-uploader refused |
 | `UploadParse` | Count | `Outcome`: `parsed`, `invalid` or `error` | The check that a delivered file is a Word document. `error` is the check itself failing (S3 or MongoDB): nothing marks the file's record, which stays in progress, so the upload is left waiting |
 | `UploadParseDuration` | Milliseconds | — | A check that found a document: download, full parse and the details read |
 

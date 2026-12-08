@@ -212,9 +212,12 @@ class TestCallbacksAreCounted:
         ]
         assert _counted(counted, upload_metrics.REJECTED_METRIC) == []
 
-    @pytest.mark.parametrize("error_code", ["FILE_VIRUS", "FILE_INVALID_TYPE"])
-    def test_a_rejected_file_is_counted_by_its_error_code(
-        self, client, counted, error_code
+    @pytest.mark.parametrize(
+        ("error_code", "reason"),
+        [("FILE_VIRUS", "virus"), ("FILE_INVALID_TYPE", "invalid")],
+    )
+    def test_a_rejected_file_is_counted_by_its_reason(
+        self, client, counted, error_code, reason
     ):
         payload = cdp_uploader.cdp_callback_payload(
             cdp_uploader.rejected_file_entry(error_code=error_code),
@@ -223,9 +226,7 @@ class TestCallbacksAreCounted:
 
         client.post("/guides/staging/callback", json=payload)
 
-        assert _counted(counted, upload_metrics.REJECTED_METRIC) == [
-            ("ErrorCode", error_code)
-        ]
+        assert _counted(counted, upload_metrics.REJECTED_METRIC) == [("Reason", reason)]
         assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
             ("Result", "empty")
         ]
@@ -244,7 +245,7 @@ class TestCallbacksAreCounted:
         client.post("/guides/staging/callback", json=payload)
 
         assert _counted(counted, upload_metrics.REJECTED_METRIC) == [
-            ("ErrorCode", "FILE_VIRUS")
+            ("Reason", "virus")
         ]
         assert _counted(counted, upload_metrics.CALLBACK_METRIC) == [
             ("Result", "accepted")

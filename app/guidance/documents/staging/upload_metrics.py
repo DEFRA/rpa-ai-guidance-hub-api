@@ -7,22 +7,17 @@ Dimensions have a few fixed values each: never a file, upload or user id.
 from __future__ import annotations
 
 import enum
-import re
 
 from app.common import metrics
 
 # Each file in a callback, by `Result` (see `Callback`).
 CALLBACK_METRIC = "UploadCallback"
-# A file cdp-uploader refused, by its `ErrorCode`.
+# A file cdp-uploader refused, by `Reason` (see `Rejection`).
 REJECTED_METRIC = "UploadRejected"
 # Each check, by `Outcome` (see `Parse`).
 PARSE_METRIC = "UploadParse"
 # How long a check took, of those that found a document.
 PARSE_DURATION_METRIC = "UploadParseDuration"
-
-# What cdp-uploader's codes look like (FILE_VIRUS, FILE_INVALID_TYPE...). Anything
-# else is not made a dimension value.
-_ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,39}$")
 
 
 class Callback(enum.StrEnum):
@@ -32,6 +27,23 @@ class Callback(enum.StrEnum):
     DUPLICATE = "duplicate"
     # A callback that names no completed file.
     EMPTY = "empty"
+
+
+class Rejection(enum.StrEnum):
+    VIRUS = "virus"
+    # Something the user can fix: an empty file, one too large or of the wrong type.
+    INVALID = "invalid"
+    # cdp-uploader could not take the file, or gave a code we do not know.
+    FAILED = "failed"
+
+
+# cdp-uploader's error codes, from its README. Any other code, or none, is FAILED.
+_REJECTIONS = {
+    "FILE_VIRUS": Rejection.VIRUS,
+    "FILE_EMPTY": Rejection.INVALID,
+    "FILE_TOO_LARGE": Rejection.INVALID,
+    "FILE_INVALID_TYPE": Rejection.INVALID,
+}
 
 
 class Parse(enum.StrEnum):
@@ -47,11 +59,9 @@ async def callback(result: Callback) -> None:
 
 
 async def rejected(error_code: str | None) -> None:
-    if error_code is None:
-        code = "UNKNOWN"
-    else:
-        code = error_code if _ERROR_CODE.fullmatch(error_code) else "OTHER"
-    await metrics.counter(REJECTED_METRIC, 1, {"ErrorCode": code})
+    reason = _REJECTIONS.get(error_code or "", Rejection.FAILED)
+
+    await metrics.counter(REJECTED_METRIC, 1, {"Reason": reason.value})
 
 
 async def parsed(outcome: Parse) -> None:
