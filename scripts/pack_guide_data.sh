@@ -31,6 +31,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 output=${1:-$(cd "$here/.." && pwd)/dist/unpack_guide_data.sh}
 
 staging=$(mktemp -d)
+# Unpacking gives the target folder this folder's mode: keep it open as usual.
+chmod 755 "$staging"
 built=$(mktemp)
 trap 'rm -rf "$staging" "$built"' EXIT
 
@@ -57,7 +59,7 @@ if [[ -n $guides ]]; then
   holds="$holds, and guides/ with its manifest and $documents documents"
 fi
 
-encoded=$(tar -C "$staging" -czf - "${carried[@]}" | base64 -w 76)
+encoded=$(tar -C "$staging" -czf - . | base64 -w 76)
 checksum=$(printf '%s\n' "$encoded" | sha256sum | cut -d ' ' -f 1)
 commit=$(git -C "$here" describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
 
