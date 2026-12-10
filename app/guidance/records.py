@@ -76,6 +76,7 @@ _FIRST = "$first"
 _LIMIT = "$limit"
 _PROJECT = "$project"
 _LOOKUP = "$lookup"
+_EXISTS = "$exists"
 
 
 async def ensure_indexes(
@@ -93,13 +94,13 @@ async def ensure_indexes(
     await database[VERSIONS].create_index(
         [(DOCUMENT_ID, 1), (models.FOLLOWS, 1)],
         unique=True,
-        partialFilterExpression={models.FOLLOWS: {"$exists": True}},
+        partialFilterExpression={models.FOLLOWS: {_EXISTS: True}},
     )
     for key in models.FILTERABLE_METADATA:
         await database[DOCUMENTS].create_index(f"{_METADATA}.{key}")
     await database[VERSIONS].create_index(
         _CANONICAL_SOURCE_LINK,
-        partialFilterExpression={_CANONICAL_SOURCE_LINK: {"$exists": True}},
+        partialFilterExpression={_CANONICAL_SOURCE_LINK: {_EXISTS: True}},
     )
 
 
@@ -645,7 +646,7 @@ async def give_documents_what_they_are_now(
     """Give each document recorded before documents kept what they are now
     (`models.current`) its own. Idempotent, and called at startup; not needed once
     every environment has run it."""
-    async for found in database[DOCUMENTS].find({models.CURRENT: {"$exists": False}}):
+    async for found in database[DOCUMENTS].find({models.CURRENT: {_EXISTS: False}}):
         await _keep_current(database, found)
 
 
@@ -658,7 +659,7 @@ async def _keep_current(
         {
             "_id": found["_id"],
             _OR: [
-                {models.CURRENT: {"$exists": False}},
+                {models.CURRENT: {_EXISTS: False}},
                 {_CURRENT_UPDATED_AT: {"$lt": current[models.UPDATED_AT]}},
             ],
         },
