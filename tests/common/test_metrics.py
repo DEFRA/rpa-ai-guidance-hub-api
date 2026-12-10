@@ -196,6 +196,34 @@ class TestAStuckAgent:
 
 
 @pytest.mark.usefixtures("enabled")
+class TestDrainingAsTheAppStops:
+    def test_sends_what_is_queued(self, metrics_logger):
+        metrics.counter("ConversionSaved")
+        metrics.counter("ConversionSaved")
+
+        metrics.drain()
+
+        assert metrics_logger.flush_sync.call_count == 2  # noqa: PLR2004
+
+    def test_gives_up_on_a_stuck_agent_and_logs_what_is_lost(self, stuck_agent, caplog):
+        metrics.counter("ConversionSaved")
+        assert stuck_agent.sending.wait(_WAIT_SECONDS)
+        metrics.counter("ConversionSaved")
+
+        with caplog.at_level(logging.WARNING, logger="app.common.metrics"):
+            metrics.drain(timeout=0.05)
+
+        [record] = caplog.records
+        assert record.getMessage() == "Stopped with 2 metrics not sent"
+
+    def test_with_nothing_queued_returns_at_once(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="app.common.metrics"):
+            metrics.drain(timeout=0)
+
+        assert caplog.records == []
+
+
+@pytest.mark.usefixtures("enabled")
 class TestTimingABlock:
     def test_sends_its_duration_in_milliseconds(self, metrics_logger):
         with metrics.timer("ConversionDuration", {"Size": "small"}):

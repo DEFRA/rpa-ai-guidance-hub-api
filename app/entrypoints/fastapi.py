@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import os
 from collections.abc import AsyncGenerator
@@ -62,6 +63,8 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
         # Before Mongo closes: a rebuild reads from it.
         await admin_tasks.cancel_all()
         await working.stop()
+        # After the consumer, whose handled messages' metrics may still be queued.
+        await asyncio.to_thread(metrics.drain)
         if client:
             await client.close()
             logger.info("MongoDB client closed")

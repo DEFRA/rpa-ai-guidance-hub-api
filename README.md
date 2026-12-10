@@ -492,6 +492,9 @@ with metrics.timer("SomeOtherDuration"):
   metric that can't be sent is logged as a warning and dropped. If the agent stops
   reading, up to 1,000 metrics wait, and any more are dropped, with a warning at most
   once a minute.
+- **Stopping waits for it, briefly.** Once the queue consumer has stopped, the
+  lifespan gives queued metrics up to 2 seconds to be sent (`metrics.drain`); any
+  left after that are lost, with a warning, so a stuck agent cannot hold up shutdown.
 - **Dimensions:** the ones you pass replace the library's defaults. Keep their values
   few and fixed: never a term, user, guide, file or session id.
 

@@ -5,6 +5,7 @@ The same calls as the UI's `@defra/cdp-metrics`: `counter`, `millis`, `gauge` an
 until then, and when it is off, every call does nothing. Sending never raises.
 
 Like the UI, no caller waits for a metric to be sent: each call queues it and returns.
+As the app stops, `drain` gives what is still queued a bounded time to be sent.
 
 Dimensions must have few values: never a term, user, guide, file or session id.
 """
@@ -30,6 +31,8 @@ NONE = "None"
 PENDING_LIMIT = 1000
 # How often a run of dropped metrics is logged.
 _DROPPED_WARNING_SECONDS = 60
+# How long stopping waits for queued metrics, well inside uvicorn's graceful shutdown.
+DRAIN_SECONDS = 2
 
 _enabled = False
 
@@ -62,6 +65,21 @@ class _Sender:
     def join(self) -> None:
         """Wait until every queued metric has been sent or failed: for tests."""
         self._pending.join()
+
+    def drain(self, timeout: float) -> int:
+        """Wait up to `timeout` seconds for queued metrics; how many are left."""
+        deadline = time.monotonic() + timeout
+
+        with self._pending.all_tasks_done:
+            while self._pending.unfinished_tasks:
+                remaining = deadline - time.monotonic()
+
+                if remaining <= 0:
+                    break
+
+                self._pending.all_tasks_done.wait(remaining)
+
+            return self._pending.unfinished_tasks
 
     def _start(self) -> None:
         with self._start_lock:
@@ -107,6 +125,18 @@ def configure(*, enabled: bool) -> None:
     global _enabled  # noqa: PLW0603
 
     _enabled = enabled
+
+
+def drain(timeout: float = DRAIN_SECONDS) -> None:
+    """Give queued metrics up to `timeout` seconds to be sent, as the app stops.
+
+    Bounded, so a stuck agent cannot hold up shutdown: what is still queued after
+    `timeout` is lost, with a warning.
+    """
+    left = _sender.drain(timeout)
+
+    if left:
+        logger.warning("Stopped with %d metrics not sent", left)
 
 
 def counter(
