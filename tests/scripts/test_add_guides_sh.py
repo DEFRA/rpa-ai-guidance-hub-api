@@ -325,6 +325,19 @@ class TestTheManifestIsCheckedFirst:
 
         assert f"Guide 2 (Payments Guide.docx): {problem}." in refused.stderr
 
+    def test_a_document_named_with_a_backslash_is_checked_by_its_contents(
+        self, terminal
+    ):
+        terminal.manifest["guides"][0] = terminal.guide(
+            "Claims\\Guide.docx", "1.0", CLAIMS_LINK
+        )
+        terminal.write_manifest()
+
+        checked = terminal.run("--dry-run")
+
+        assert "has changed since the manifest was made" not in checked.stderr
+        assert checked.returncode == 0, checked.stderr
+
     def test_a_link_the_hub_does_not_take_is_refused(self, terminal):
         terminal.manifest["guides"][0]["sourceLink"] = f"{FOLDER}/refused"
         terminal.write_manifest()

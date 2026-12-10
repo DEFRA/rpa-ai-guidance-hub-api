@@ -180,7 +180,7 @@ while IFS= read -r guide; do
   fi
   if [[ -z $file || ! -f $folder/$file ]]; then
     problems+=("$named: the document is not in the folder.")
-  elif [[ $(sha256sum "$folder/$file" | cut -d ' ' -f 1) != "$(jq -r '.sha256 // ""' <<<"$guide")" ]]; then
+  elif [[ $(sha256sum <"$folder/$file" | cut -d ' ' -f 1) != "$(jq -r '.sha256 // ""' <<<"$guide")" ]]; then
     problems+=("$named: the document has changed since the manifest was made.")
   fi
   link=$(jq -r '.sourceLink // ""' <<<"$guide")
