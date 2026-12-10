@@ -277,7 +277,9 @@ class TestRemove:
 
         _run(mongo_container, guide_id, "remove")
 
-        kept = await database[staging_store.COLLECTION_NAME].distinct("document_id")
+        kept = await database[staging_store.COLLECTION_NAME].distinct(
+            "document_id", {"document_id": {"$in": [guide_id, other_id]}}
+        )
         assert kept == [other_id]
 
     async def test_a_guide_with_a_version_saved_since_the_plan_removes_nothing(
