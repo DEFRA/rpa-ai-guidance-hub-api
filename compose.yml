@@ -1,6 +1,6 @@
 services:
   floci:
-    image: floci/floci@sha256:b604da97e8c481c407f8e8d3300a8317d68058ac757dfa2af15fd6c4e9d25c59 # 1.5.19-compat
+    image: floci/floci@sha256:e84b1be922a9406852d88d5c7cdf9f76cdf83045bcf21a39d35b80473e433f39 # 2.5.0-compat
     ports:
       - '4566:4566'
     env_file:
