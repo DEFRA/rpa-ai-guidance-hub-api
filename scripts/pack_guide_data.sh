@@ -43,12 +43,16 @@ if [[ -n $guides ]]; then
   [[ -f $guides/manifest.json ]] || fail "$guides has no manifest.json. Nothing was built."
   mkdir "$staging/guides"
   cp -p "$guides/manifest.json" "$staging/guides/"
+  names=$(jq -r '.guides | if type == "array" then .[].file else error end' \
+    "$guides/manifest.json" 2>/dev/null) ||
+    fail "$guides/manifest.json has no list of guides. Nothing was built."
   documents=0
   while IFS= read -r name; do
+    [[ -n $name ]] || continue
     [[ -f $guides/$name ]] || fail "$guides has no $name, which its manifest names. Nothing was built."
     cp -p "$guides/$name" "$staging/guides/"
     documents=$((documents + 1))
-  done < <(jq -r '.guides[].file' "$guides/manifest.json")
+  done <<<"$names"
   holds="$holds, and guides/ with its manifest and $documents documents"
 fi
 

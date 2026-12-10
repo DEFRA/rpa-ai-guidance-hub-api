@@ -178,6 +178,21 @@ class TestGuides:
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert f"{guides} has no Claims Guide.docx" in built.stderr
 
+    @pytest.mark.parametrize(
+        "manifest", ["{not json", '{"documents": []}'], ids=["not-json", "no-guides"]
+    )
+    def test_a_manifest_with_no_list_of_guides_stops_the_build(
+        self, repository, guides, manifest
+    ):
+        (guides / "manifest.json").write_text(manifest)
+
+        built = _run(
+            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
+        )
+
+        assert (built.returncode, (repository / "dist").exists()) == (1, False)
+        assert f"{guides}/manifest.json has no list of guides" in built.stderr
+
     def test_without_guides_it_carries_none(self, payload, terminal):
         _run(BASH, payload, cwd=terminal)
 
