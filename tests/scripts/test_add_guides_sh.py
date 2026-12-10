@@ -85,7 +85,10 @@ elif "/upload-and-scan/" in path:
 elif "/status/upload-" in path:
     number = path.rsplit("-", 1)[1]
     sent = [c for c in earlier if c.get("url", "").endswith(f"/upload-and-scan/upload-{{number}}")]
-    filename = pathlib.Path(sent[0]["form"].split("@", 1)[1].split(";")[0]).name
+    # As curl reads `file=@"<path>";type=…`: the path inside the quotes, unescaped.
+    quoted = sent[0]["form"].split('@"', 1)[1].rsplit('";type=', 1)[0]
+    path = quoted.replace(chr(92) + '"', '"').replace(chr(92) * 2, chr(92))
+    filename = pathlib.Path(path).name
     file = {{"fileId": f"file-{{number}}", "filename": filename,
              "fileStatus": "rejected" if fails("scan") else "complete"}}
     status, body = 200, {{"uploadStatus": "ready", "form": {{"file": file}}}}
@@ -455,9 +458,23 @@ class TestLoad:
         ] == [
             (
                 f"{UPLOADER}/upload-and-scan/upload-1",
-                f"file=@{terminal.guides}/Claims Guide.docx;type={DOCX}",
+                f'file=@"{terminal.guides}/Claims Guide.docx";type={DOCX}',
             )
         ]
+
+    def test_a_document_named_with_a_comma_or_a_quote_is_sent_as_one_file(
+        self, terminal
+    ):
+        name = 'Claims, "Payments"; and Grants.docx'
+        terminal.manifest["guides"][0] = terminal.guide(name, "1.0", CLAIMS_LINK)
+        terminal.write_manifest()
+
+        terminal.run(typed="dev\n")
+
+        quoted = name.replace('"', '\\"')
+        assert terminal.asked("/upload-and-scan/upload-1")[0]["form"] == (
+            f'file=@"{terminal.guides}/{quoted}";type={DOCX}'
+        )
 
     def test_the_uploader_can_be_told_another_address_to_call_the_hub_back_at(
         self, terminal
