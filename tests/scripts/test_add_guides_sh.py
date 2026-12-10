@@ -280,6 +280,24 @@ class TestTheManifestIsCheckedFirst:
 
         assert f"Guide 2 (Payments Guide.docx): it has no {value}." in refused.stderr
 
+    @pytest.mark.parametrize(
+        ("detail", "value", "problem"),
+        [
+            ("versionNumber", "1", "its version number is not like 1.0"),
+            ("versionNumber", "1.0.2", "its version number is not like 1.0"),
+            ("guideTitle", " ", "its title is blank"),
+        ],
+    )
+    def test_a_guide_with_a_value_the_hub_refuses_is_refused(
+        self, terminal, detail, value, problem
+    ):
+        terminal.manifest["guides"][1][detail] = value
+        terminal.write_manifest()
+
+        refused = self._refused(terminal)
+
+        assert f"Guide 2 (Payments Guide.docx): {problem}." in refused.stderr
+
     def test_a_link_the_hub_does_not_take_is_refused(self, terminal):
         terminal.manifest["guides"][0]["sourceLink"] = f"{FOLDER}/refused"
         terminal.write_manifest()

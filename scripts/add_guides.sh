@@ -73,6 +73,8 @@ esac
 bucket=${SOURCE_DOCS_S3_BUCKET:-$bucket}
 [[ -n $bucket ]] || fail "Cannot tell the source documents bucket of $environment. Set SOURCE_DOCS_S3_BUCKET and run it again."
 
+# No request may hang the run: a document's upload takes the longest.
+curl_seconds=${CURL_SECONDS:-60}
 reply=$(mktemp)
 trap 'rm -f "$reply"' EXIT
 status=
@@ -81,10 +83,10 @@ status=
 request() {
   local method=$1 url=$2 data=${3:-}
   if [[ -n $data ]]; then
-    status=$(curl -sS -o "$reply" -w '%{http_code}' -X "$method" \
+    status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -X "$method" \
       -H 'Content-Type: application/json' --data "$data" "$url") || status=000
   else
-    status=$(curl -sS -o "$reply" -w '%{http_code}' -X "$method" "$url") || status=000
+    status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -X "$method" "$url") || status=000
   fi
 }
 
@@ -94,7 +96,7 @@ request() {
 # TODO RAI-346: ask search whether it has the guide, and which version, when it can say.
 in_search() {
   local found
-  found=$(curl -sS -o /dev/null -w '%{http_code}' "$search/v1/documents/$1/matches?q=guide") || found=000
+  found=$(curl -sS --max-time "$curl_seconds" -o /dev/null -w '%{http_code}' "$search/v1/documents/$1/matches?q=guide") || found=000
   case $found in
     200) return 0 ;;
     404) return 1 ;;
@@ -143,6 +145,12 @@ while IFS= read -r guide; do
       problems+=("$named: it has no $detail.")
     fi
   done
+  if ! jq -e '.versionNumber as $v | $v == null or $v == "" or ($v | type == "string" and test("^[0-9]+\\.[0-9]+$"))' <<<"$guide" >/dev/null; then
+    problems+=("$named: its version number is not like 1.0.")
+  fi
+  if jq -e 'has("guideTitle") and (.guideTitle | tostring | test("^\\s*$"))' <<<"$guide" >/dev/null; then
+    problems+=("$named: its title is blank.")
+  fi
   if [[ -z $file || ! -f $folder/$file ]]; then
     problems+=("$named: the document is not in the folder.")
   elif [[ $(sha256sum "$folder/$file" | cut -d ' ' -f 1) != "$(jq -r '.sha256 // ""' <<<"$guide")" ]]; then
@@ -258,7 +266,7 @@ for number in "${to_load[@]}"; do
 
   # Sent where the upload screens send it: the uploader's answer names an address
   # for browsers, which this Terminal may not reach.
-  status=$(curl -sS -o "$reply" -w '%{http_code}' -F "file=@$folder/$file;type=$docx" \
+  status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -F "file=@$folder/$file;type=$docx" \
     "$uploader/upload-and-scan/$upload_id") || status=000
   [[ $status == [23]* ]] || stopped "the uploader did not take the document (HTTP $status)"
 

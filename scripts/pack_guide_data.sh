@@ -49,6 +49,7 @@ if [[ -n $guides ]]; then
   documents=0
   while IFS= read -r name; do
     [[ -n $name ]] || continue
+    [[ $name != */* ]] || fail "$name is in a folder of its own: put each document in $guides itself. Nothing was built."
     [[ -f $guides/$name ]] || fail "$guides has no $name, which its manifest names. Nothing was built."
     cp -p "$guides/$name" "$staging/guides/"
     documents=$((documents + 1))

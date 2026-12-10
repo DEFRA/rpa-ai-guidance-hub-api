@@ -193,6 +193,22 @@ class TestGuides:
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert f"{guides}/manifest.json has no list of guides" in built.stderr
 
+    def test_a_document_in_a_folder_of_its_own_stops_the_build(
+        self, repository, guides
+    ):
+        (guides / "claims").mkdir()
+        (guides / "claims" / "Guide.docx").write_bytes(b"The text of the guide")
+        (guides / "manifest.json").write_text(
+            '{"guides": [{"file": "claims/Guide.docx"}]}'
+        )
+
+        built = _run(
+            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
+        )
+
+        assert (built.returncode, (repository / "dist").exists()) == (1, False)
+        assert "claims/Guide.docx is in a folder of its own" in built.stderr
+
     def test_without_guides_it_carries_none(self, payload, terminal):
         _run(BASH, payload, cwd=terminal)
 
