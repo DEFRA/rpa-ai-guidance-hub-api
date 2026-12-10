@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from logging import getLogger
 from typing import Any
 
 from app.guidance import ids
-from app.guidance.documents.staging import models, store
+from app.guidance.documents.staging import models, store, upload_metrics
 from app.guidance.parsing import errors, parser
 
 logger = getLogger(__name__)
@@ -26,6 +27,26 @@ class StagingService:
         return await self._store.claim(document.file_id, document.s3_key)
 
     async def validate_and_parse(self, document: models.UploadedDocument) -> None:
+        started = time.perf_counter()
+
+        try:
+            parsed = await self._parse(document)
+        except Exception:
+            # Nothing marks the file's record, which stays in progress: counted, so
+            # that an upload left unchecked is not only a line in the log.
+            upload_metrics.parsed(upload_metrics.Parse.ERROR)
+            raise
+
+        elapsed = (time.perf_counter() - started) * 1000
+
+        if parsed:
+            upload_metrics.parsed(upload_metrics.Parse.PARSED)
+            upload_metrics.parse_duration(elapsed)
+        else:
+            upload_metrics.parsed(upload_metrics.Parse.INVALID)
+
+    async def _parse(self, document: models.UploadedDocument) -> bool:
+        """Whether the file is a Word document, recorded on its staging record."""
         doc_bytes = await self._get_object_bytes(document)
 
         try:
@@ -38,10 +59,11 @@ class StagingService:
         except errors.DocumentParseError as exc:
             logger.warning("Failed to validate file %s: %s", document.file_id, exc)
             await self._store.mark_failed(document.file_id, str(exc))
-            return
+            return False
 
         info = await asyncio.to_thread(parser.parse_minimal, doc_bytes)
         await self._store.mark_complete(document.file_id, info)
+        return True
 
     async def get_staged_doc(self, file_id: ids.FileId) -> models.StagedDocument | None:
         return await self._store.get(file_id)

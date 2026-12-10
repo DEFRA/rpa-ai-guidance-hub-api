@@ -235,6 +235,9 @@ class StoredDocument:
     title: str
     sections: int
     images: int
+    # How long converting took in each stage, in milliseconds, by the stage's name
+    # (see `service.convert`): for the metrics, never for the record.
+    stage_millis: Mapping[str, float] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass(frozen=True)

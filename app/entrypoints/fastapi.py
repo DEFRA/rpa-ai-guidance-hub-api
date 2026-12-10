@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import os
 from collections.abc import AsyncGenerator
@@ -15,7 +16,7 @@ from app.admin import router as admin_router
 from app.admin import tasks as admin_tasks
 from app.auth import service as auth_service
 from app.background import consumer, sqs
-from app.common import aws, log_utils, mongo, mongo_timeouts, s3, tracing
+from app.common import aws, log_utils, metrics, mongo, mongo_timeouts, s3, tracing
 from app.guidance import conversion, guide_links, link_choices, records, service
 from app.guidance import router as guidance_router
 from app.guidance.documents.staging import router as staging_router
@@ -37,6 +38,7 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
     if app_config.get_config().use_auth:
         logger.info("Using WebIdentity authentication for API routes")
     aws.require_credentials()
+    metrics.configure(enabled=app_config.get_config().enable_metrics)
 
     client = await mongo.get_mongo_client()
     logger.info("MongoDB client connected")
@@ -61,6 +63,8 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
         # Before Mongo closes: a rebuild reads from it.
         await admin_tasks.cancel_all()
         await working.stop()
+        # After the consumer, whose handled messages' metrics may still be queued.
+        await asyncio.to_thread(metrics.drain)
         if client:
             await client.close()
             logger.info("MongoDB client closed")

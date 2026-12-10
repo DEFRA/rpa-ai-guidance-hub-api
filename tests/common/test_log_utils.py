@@ -5,6 +5,8 @@ import pathlib
 import sys
 import threading
 
+import pytest
+
 from app.common import log_utils
 
 
@@ -327,3 +329,11 @@ def test_production_logging_config_filters_access_log_queries():
         filters[name]["()"] == "app.common.log_utils.AccessLogQueryFilter"
         for name in handler_filters
     )
+
+
+@pytest.mark.parametrize("name", ["logging.json", "logging-dev.json"])
+def test_log_configs_keep_the_metrics_library_to_warnings(name):
+    """It logs two INFO lines for every metric it sends."""
+    config = json.loads(pathlib.Path(name).read_text(encoding="utf-8"))
+
+    assert config["loggers"]["aws_embedded_metrics"]["level"] == "WARNING"

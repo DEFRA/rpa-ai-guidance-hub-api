@@ -21,6 +21,9 @@
     "app": {
       "level": "INFO",
       "propagate": true
+    },
+    "aws_embedded_metrics": {
+      "level": "WARNING"
     }
   },
   "root": {

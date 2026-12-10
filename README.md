@@ -465,9 +465,78 @@ All routes except `/health`, `/health/sqs-worker/status` and the generated docs 
 
 ## Custom Cloudwatch Metrics
 
-Uses the [aws embedded metrics library](https://github.com/awslabs/aws-embedded-metrics-python). An example can be found in `metrics.py`
+`app/common/metrics.py` sends metrics through the
+[aws embedded metrics library](https://github.com/awslabs/aws-embedded-metrics-python) in
+the Embedded Metric Format (EMF).
 
-In order to make this library work in the environments, the environment variable `AWS_EMF_ENVIRONMENT=local` is set in the app config. This tells the library to use the local cloudwatch agent that has been configured in CDP, and uses the environment variables set up in CDP `AWS_EMF_AGENT_ENDPOINT`, `AWS_EMF_LOG_GROUP_NAME`, `AWS_EMF_LOG_STREAM_NAME`, `AWS_EMF_NAMESPACE`, `AWS_EMF_SERVICE_NAME`
+**The calls**
+
+The helper has the same calls as the UI's `@defra/cdp-metrics`, so the services'
+metrics have the same shape:
+
+```python
+from app.common import metrics
+
+metrics.counter("ConversionSaved")
+metrics.millis("SomeDuration", 120, {"Size": "small"})
+metrics.gauge("SomeLevel", 3)
+with metrics.timer("SomeOtherDuration"):
+    ...
+```
+
+**How it behaves**
+
+- **`ENABLE_METRICS` gates it.** The app's lifespan passes it to `metrics.configure`; when it is off, every call does nothing, so callers never check.
+- **It never raises or waits.** Each call queues its metric and returns, as the UI
+  does. A thread of the helper's own sends each to the CloudWatch agent sidecar. A
+  metric that can't be sent is logged as a warning and dropped. If the agent stops
+  reading, up to 1,000 metrics wait, and any more are dropped, with a warning at most
+  once a minute.
+- **Stopping waits for it, briefly.** Once the queue consumer has stopped, the
+  lifespan gives queued metrics up to 2 seconds to be sent (`metrics.drain`); any
+  left after that are lost, with a warning, so a stuck agent cannot hold up shutdown.
+- **Dimensions:** the ones you pass replace the library's defaults. Keep their values
+  few and fixed: never a term, user, guide, file or session id.
+
+**Where metrics go**
+
+The library's own `AWS_EMF_*` variables decide this, and CDP sets them:
+
+- `AWS_EMF_ENVIRONMENT=local` writes EMF lines to stdout. Use this to see metrics when
+  running locally.
+- Otherwise metrics go over TCP to the CloudWatch agent at `AWS_EMF_AGENT_ENDPOINT`.
+- `AWS_EMF_NAMESPACE`, `AWS_EMF_LOG_GROUP_NAME`, `AWS_EMF_LOG_STREAM_NAME` and
+  `AWS_EMF_SERVICE_NAME` are also read from the environment.
+
+**Metrics the service sends**
+
+CDP already covers the API's request counts and 5xx responses, MongoDB and the
+queues, and search measures its own searches, so the API sends what only it can see:
+how an upload gets from cdp-uploader to a saved guide.
+
+Dimensions have a few fixed values each. A time of a conversion is only sent for one
+that succeeded, as a failure's time says nothing about how long converting takes.
+
+*An upload's first steps* (`app/guidance/documents/staging/upload_metrics.py`)
+
+| Metric | Unit | Dimensions | When |
+|---|---|---|---|
+| `UploadCallback` | Count | `Result`: `accepted`, `duplicate` or `empty` | Each file in a callback from cdp-uploader: claimed and its check started, already claimed, or (`empty`, once for the callback) no completed file in it |
+| `UploadRejected` | Count | `Reason`: `virus`; `invalid` (empty, too large or the wrong type); `failed` (cdp-uploader could not take it, or gave no code or one we do not know) | A file cdp-uploader refused |
+| `UploadParse` | Count | `Outcome`: `parsed`, `invalid` or `error` | The check that a delivered file is a Word document. `error` is the check itself failing (S3 or MongoDB): nothing marks the file's record, which stays in progress, so the upload is left waiting |
+| `UploadParseDuration` | Milliseconds | — | A check that found a document: download, full parse and the details read |
+
+*Converting* (`app/guidance/conversion.py`)
+
+| Metric | Unit | Dimensions | When |
+|---|---|---|---|
+| `ConversionDuration` | Milliseconds | `Size`: `small`, `medium` or `large` by the document's pictures | Everything the queue message did, for a delivery that converted the upload and saved it |
+| `ConversionStageDuration` | Milliseconds | `Stage`: `read`, `parse`, `store`, `record` or `index` | Each stage of the same: reading the upload, parsing it, storing its pictures and Markdown, recording its version and document (and its links), and giving it to search |
+| `ConversionSaved` | Count | — | An upload saved and handed to search. A delivery that only finishes what an earlier one began counts here but has no time |
+| `ConversionFailed` | Count | `Outcome`: `retrying`, `final` or `unfixable` | A delivery failed. `unfixable` is a failure that retrying can't fix, including search refusing the version; `final` is the last delivery, before the message goes to the dead-letter queue |
+
+The sizes' bounds, 10 and 50 pictures, are a guess: move them in `conversion.py` to
+where real guides divide.
 
 ## Pipelines
 

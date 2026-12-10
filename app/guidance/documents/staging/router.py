@@ -7,7 +7,7 @@ import pymongo
 from app import config as app_config
 from app.common import mongo, s3
 from app.guidance import ids
-from app.guidance.documents.staging import schemas, service, store
+from app.guidance.documents.staging import schemas, service, store, upload_metrics
 
 PREFIX = "/guides/staging"
 
@@ -44,8 +44,12 @@ async def handle_callback(
 ) -> fastapi.Response:
     documents = payload.uploaded_documents()
 
+    for error_code in payload.rejected_error_codes():
+        upload_metrics.rejected(error_code)
+
     if not documents:
         logger.info("Callback named no completed file")
+        upload_metrics.callback(upload_metrics.Callback.EMPTY)
         raise fastapi.HTTPException(status_code=fastapi.status.HTTP_204_NO_CONTENT)
 
     for document in documents:
@@ -56,8 +60,10 @@ async def handle_callback(
                 "Ignoring duplicate callback for file %s: already claimed",
                 document.file_id,
             )
+            upload_metrics.callback(upload_metrics.Callback.DUPLICATE)
             continue
 
+        upload_metrics.callback(upload_metrics.Callback.ACCEPTED)
         background_tasks.add_task(staging.validate_and_parse, document)
 
     return fastapi.Response(status_code=fastapi.status.HTTP_202_ACCEPTED)

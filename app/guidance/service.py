@@ -24,6 +24,7 @@ for anything that has to fetch one.
 from __future__ import annotations
 
 import re
+import time
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -43,6 +44,16 @@ _UPLOADER_KEY = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
+
+
+# The stages of converting that `convert` times, as they are named in the metrics.
+STAGE_READ = "read"
+STAGE_PARSE = "parse"
+STAGE_STORE = "store"
+
+
+def _millis_since(started: float) -> float:
+    return (time.perf_counter() - started) * 1000
 
 
 # What a stored version calls its pictures. Relative, and one step up, so that every
@@ -119,12 +130,16 @@ def convert(
     settings = config.get_config()
     _refuse_anything_but_an_upload(source_url, settings.source_docs_s3_bucket)
 
+    started = time.perf_counter()
     source = store.read(source_url, s3_client=s3_client)
     if source is None:
         message = f"No document at {source_url}"
         raise SourceMissingError(message)
+    read = _millis_since(started)
 
+    started = time.perf_counter()
     document = parser.parse_docx(source)
+    parse = _millis_since(started)
 
     document_id = document_id or ids.new_document_id()
     version_id = version_id or ids.new_version_id()
@@ -133,9 +148,11 @@ def convert(
         f"s3://{settings.managed_docs_s3_bucket}", document_id, version_id
     )
 
+    started = time.perf_counter()
     content = store.save(
         document, into, _ASSETS, s3_client=s3_client, on_progress=on_progress
     )
+    stored = _millis_since(started)
 
     return models.StoredDocument(
         document_id=document_id,
@@ -144,6 +161,7 @@ def convert(
         title=document.title,
         sections=len(document.sections),
         images=len(document.images),
+        stage_millis={STAGE_READ: read, STAGE_PARSE: parse, STAGE_STORE: stored},
     )
 
 

@@ -31,6 +31,9 @@
     }
   },
   "loggers": {
+    "aws_embedded_metrics": {
+      "level": "WARNING"
+    }
   },
   "root": {
       "level": "INFO",
