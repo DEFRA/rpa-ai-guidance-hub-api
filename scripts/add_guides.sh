@@ -79,6 +79,13 @@ reply=$(mktemp)
 trap 'rm -f "$reply"' EXIT
 status=
 
+# A path as curl's -F reads it inside double quotes: commas and semicolons stay part
+# of the name, and only a backslash or a double quote needs a backslash before it.
+form_path() {
+  local path=${1//\\/\\\\}
+  echo "${path//\"/\\\"}"
+}
+
 # Send a request, keep its reply in $reply and its HTTP status in $status.
 request() {
   local method=$1 url=$2 data=${3:-}
@@ -266,7 +273,7 @@ for number in "${to_load[@]}"; do
 
   # Sent where the upload screens send it: the uploader's answer names an address
   # for browsers, which this Terminal may not reach.
-  status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -F "file=@$folder/$file;type=$docx" \
+  status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -F "file=@\"$(form_path "$folder/$file")\";type=$docx" \
     "$uploader/upload-and-scan/$upload_id") || status=000
   [[ $status == [23]* ]] || stopped "the uploader did not take the document (HTTP $status)"
 
