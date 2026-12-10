@@ -135,6 +135,7 @@ for version in $(jq -r '.versionIds[]' <<<"$plan"); do
 done
 # Search removes in the background. It answers 404 here once no published
 # version of the guide is indexed: the only kind users can find.
+# TODO RAI-346: ask search whether it has the guide, and which version, when it can say.
 checks=${SEARCH_CHECKS:-24}
 gone=false
 for ((check = 1; check <= checks; check++)); do
