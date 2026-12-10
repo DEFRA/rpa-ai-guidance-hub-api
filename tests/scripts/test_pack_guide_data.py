@@ -90,12 +90,15 @@ class TestExtract:
             name: (SCRIPTS / name).read_bytes() for name in CARRIED
         }
 
-    def test_it_leaves_the_folder_it_extracts_into_as_it_was(self, payload, terminal):
-        terminal.chmod(0o755)
+    @pytest.mark.parametrize("mode", [0o755, 0o700], ids=["open", "private"])
+    def test_it_leaves_the_folder_it_extracts_into_as_it_was(
+        self, payload, terminal, mode
+    ):
+        terminal.chmod(mode)
 
         _run(BASH, payload, cwd=terminal)
 
-        assert oct(terminal.stat().st_mode & 0o777) == oct(0o755)
+        assert oct(terminal.stat().st_mode & 0o777) == oct(mode)
 
     def test_it_extracts_into_the_folder_named(self, payload, terminal):
         _run(BASH, payload, "guide-data", cwd=terminal)
@@ -208,6 +211,17 @@ class TestGuides:
 
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert "claims/Guide.docx is in a folder of its own" in built.stderr
+
+    @pytest.mark.parametrize("mode", [0o755, 0o700], ids=["open", "private"])
+    def test_with_guides_it_leaves_the_folder_it_extracts_into_as_it_was(
+        self, repository, guides, terminal, mode
+    ):
+        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
+        terminal.chmod(mode)
+
+        _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
+
+        assert oct(terminal.stat().st_mode & 0o777) == oct(mode)
 
     def test_without_guides_it_carries_none(self, payload, terminal):
         _run(BASH, payload, cwd=terminal)

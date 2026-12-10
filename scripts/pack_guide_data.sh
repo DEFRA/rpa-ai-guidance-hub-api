@@ -31,8 +31,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 output=${1:-$(cd "$here/.." && pwd)/dist/unpack_guide_data.sh}
 
 staging=$(mktemp -d)
-# Unpacking gives the target folder this folder's mode: keep it open as usual.
-chmod 755 "$staging"
 built=$(mktemp)
 trap 'rm -rf "$staging" "$built"' EXIT
 
@@ -59,7 +57,11 @@ if [[ -n $guides ]]; then
   holds="$holds, and guides/ with its manifest and $documents documents"
 fi
 
-encoded=$(tar -C "$staging" -czf - . | base64 -w 76)
+# Only what it carries, by name: archiving `.` would give the folder it is unpacked
+# into the mode of this one.
+packed=("${carried[@]}")
+[[ -z $guides ]] || packed+=(guides)
+encoded=$(tar -C "$staging" -czf - "${packed[@]}" | base64 -w 76)
 checksum=$(printf '%s\n' "$encoded" | sha256sum | cut -d ' ' -f 1)
 commit=$(git -C "$here" describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
 
