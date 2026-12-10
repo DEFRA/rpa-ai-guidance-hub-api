@@ -4,8 +4,10 @@
 //   mongosh --quiet --eval "const guideId = \"<id>\", mode = \"plan\"; $(cat remove_guide.js)"
 //
 // `plan` prints what `remove` would remove, and removes nothing. `remove` removes it.
-// Each prints one line of JSON. Neither touches the guide's files or its search index:
-// `remove_guide.sh` does those with the version ids and folders `plan` gives.
+// Given `planned`, the version ids `plan` gave, `remove` removes nothing if the guide's
+// versions have changed since, and says so. Each prints one line of JSON. Neither
+// touches the guide's files or its search index: `remove_guide.sh` does those with the
+// version ids and folders `plan` gives.
 //
 // A guide the hub does not have (no `documents` record) is reported as not found,
 // and nothing is removed. The record goes last, so a run that stops part way can
@@ -14,6 +16,8 @@
 const guide = UUID(guideId);
 
 const byGuide = { documentId: guide };
+const staged = { document_id: guide };
+const expected = typeof planned === "undefined" ? null : planned;
 
 function text(uuid) {
   return uuid.toUUID().toHexString(true);
@@ -29,6 +33,7 @@ function counts() {
     versions: db.document_versions.countDocuments(byGuide),
     guideLinks: db.guide_links.countDocuments({ _id: guide }),
     linkChoices: db.link_choices.countDocuments({ guideId: guide }),
+    staging: db.document_staging.countDocuments(staged),
     pins: entriesOf([{ $unwind: "$pins" }, { $match: { "pins.documentId": guide } }]),
     bookmarks: entriesOf([
       { $unwind: "$cases" },
@@ -49,6 +54,11 @@ function folders(versions) {
   return [...new Set(buckets)].sort().map((bucket) => `s3://${bucket}/${guideId}/`);
 }
 
+function versionIds() {
+  const versions = db.document_versions.find(byGuide, { _id: 1 }).toArray();
+  return versions.map((version) => text(version._id)).sort();
+}
+
 function plan() {
   const versions = db.document_versions.find(byGuide).sort({ createdAt: -1 }).toArray();
   return {
@@ -62,6 +72,10 @@ function plan() {
 }
 
 function remove() {
+  const changed = JSON.stringify(versionIds()) !== JSON.stringify([...(expected ?? [])].sort());
+  if (expected !== null && changed) {
+    return { found: true, guideId, changed: true };
+  }
   const removed = counts();
   db.users.updateMany({ "pins.documentId": guide }, { $pull: { pins: byGuide } });
   db.users.updateMany(
@@ -73,6 +87,7 @@ function remove() {
     { $pull: { "cases.$[].bookmarks": byGuide } },
   );
   db.link_choices.deleteMany({ guideId: guide });
+  db.document_staging.deleteMany(staged);
   db.guide_links.deleteOne({ _id: guide });
   db.document_versions.deleteMany(byGuide);
   removed.guides = db.documents.deleteOne({ _id: guide }).deletedCount;

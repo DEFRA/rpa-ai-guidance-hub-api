@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.guidance import guide_links, ids, link_choices, models, records
+from app.guidance.documents.staging import store as staging_store
 from app.users import ids as users_ids
 from app.users import models as users_models
 from app.users import records as users_records
@@ -27,14 +28,22 @@ FORM = (
 FOLDER = "https://example.sharepoint.com/:f:/r/teams/Team1234/Claims"
 
 
-def _run(mongo_container: Any, guide_id: ids.DocumentId, mode: str) -> dict[str, Any]:
+def _run(
+    mongo_container: Any,
+    guide_id: ids.DocumentId,
+    mode: str,
+    planned: list[ids.VersionId] | None = None,
+) -> dict[str, Any]:
     """Run the script as `mongosh "$MONGO_URI" --eval '…' --file remove_guide.js`
     does, and answer the JSON it prints last."""
     uri = (
         f"mongodb://{mongo_container.username}:{mongo_container.password}"
         "@localhost:27017/test-database?authSource=admin"
     )
-    given = f'const guideId = "{guide_id}", mode = "{mode}";\n'
+    given = f'const guideId = "{guide_id}", mode = "{mode}"'
+    if planned is not None:
+        given += f", planned = {json.dumps([str(version) for version in planned])}"
+    given += ";\n"
     command = ["mongosh", uri, "--quiet", "--eval", given + SCRIPT.read_text()]
     exit_code, (out, err) = mongo_container.get_wrapped_container().exec_run(
         command, demux=True
@@ -158,6 +167,7 @@ class TestPlan:
                 "versions": 2,
                 "guideLinks": 1,
                 "linkChoices": 1,
+                "staging": 0,
                 "pins": 1,
                 "bookmarks": 1,
                 "recentlyOpened": 1,
@@ -249,12 +259,43 @@ class TestRemove:
                 "versions": 2,
                 "guideLinks": 1,
                 "linkChoices": 1,
+                "staging": 0,
                 "pins": 2,
                 "bookmarks": 2,
                 "recentlyOpened": 2,
                 "guides": 1,
             },
         }
+
+    async def test_its_staging_records_are_removed(self, database, mongo_container):
+        guide_id, _ = await _guide(database, "Claims guide")
+        other_id, _ = await _guide(database, "Payments guide")
+        for staged_for in (guide_id, other_id):
+            await database[staging_store.COLLECTION_NAME].insert_one(
+                {"_id": f"file-{staged_for}", "document_id": staged_for}
+            )
+
+        _run(mongo_container, guide_id, "remove")
+
+        kept = await database[staging_store.COLLECTION_NAME].distinct("document_id")
+        assert kept == [other_id]
+
+    async def test_a_guide_with_a_version_saved_since_the_plan_removes_nothing(
+        self, database, mongo_container
+    ):
+        guide_id, versions = await _guide(database, "Claims guide")
+
+        report = _run(mongo_container, guide_id, "remove", planned=versions[:1])
+
+        assert report == {"found": True, "guideId": str(guide_id), "changed": True}
+        assert await records.find(database, guide_id) is not None
+
+    async def test_a_guide_as_planned_is_removed(self, database, mongo_container):
+        guide_id, versions = await _guide(database, "Claims guide")
+
+        _run(mongo_container, guide_id, "remove", planned=versions)
+
+        assert await records.find(database, guide_id) is None
 
     async def test_a_guide_the_hub_does_not_have_removes_nothing(
         self, database, mongo_container

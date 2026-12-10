@@ -74,8 +74,8 @@ class Terminal:
             tool.chmod(0o755)
         self.plan = tmp_path / "plan.json"
         self.plan.write_text(json.dumps(PLAN))
-        report = tmp_path / "report.json"
-        report.write_text(json.dumps(REPORT))
+        self.report = tmp_path / "report.json"
+        self.report.write_text(json.dumps(REPORT))
         self.home = tmp_path / "home"
         self.answers = tmp_path / "answers"
         self.search_answers("404")
@@ -83,7 +83,7 @@ class Terminal:
             "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "PLAN": str(self.plan),
-            "REPORT": str(report),
+            "REPORT": str(self.report),
             "MONGO_URI": MONGO_URI,
             "ANSWERS": str(self.answers),
             "SEARCH_PAUSE": "0",
@@ -197,7 +197,7 @@ class TestMongosh:
 
         assert terminal.calls_to("mongosh")[0].startswith(
             f'--quiet --eval load("{terminal.home}/.mongoshrc.js"); '
-            f'const guideId = "{GUIDE}", mode = "plan"; '
+            f'const guideId = "{GUIDE}", mode = "plan", planned = null; '
             "// Remove a guide, and everything in MongoDB that refers to it"
         )
 
@@ -269,9 +269,9 @@ class TestRemove:
         ]
         search = "https://rpa-ai-guidance-hub-search.dev.cdp-int.defra.cloud"
         assert terminal.calls_to("curl") == [
-            f"-fsS -o /dev/null -X DELETE {search}/documents/{GUIDE}/versions/{FIRST}",
-            f"-fsS -o /dev/null -X DELETE {search}/documents/{GUIDE}/versions/{SECOND}",
-            f"-sS -o /dev/null -w %{{http_code}} {search}/v1/documents/{GUIDE}/matches?q=guide",
+            f"-fsS --max-time 10 -o /dev/null -X DELETE {search}/documents/{GUIDE}/versions/{FIRST}",
+            f"-fsS --max-time 10 -o /dev/null -X DELETE {search}/documents/{GUIDE}/versions/{SECOND}",
+            f"-sS --max-time 10 -o /dev/null -w %{{http_code}} {search}/v1/documents/{GUIDE}/matches?q=guide",
         ]
         assert terminal.calls_to("aws") == [f"s3 rm --recursive --quiet {FOLDER}"]
         assert 'mode = "remove"' in terminal.calls_to("mongosh")[1]
@@ -280,6 +280,33 @@ class TestRemove:
         removed = terminal.run(ADDRESS, typed="dev\n")
 
         assert removed.stdout.splitlines()[-1] == 'Removed "Claims guide" from dev.'
+
+    def test_every_request_to_search_has_a_time_limit(self, terminal):
+        terminal.search_answers("200", "404")
+
+        terminal.run(ADDRESS, typed="dev\n")
+
+        asked = terminal.calls_to("curl")
+        assert [call for call in asked if "--max-time 10" not in call] == []
+
+    def test_the_records_go_only_if_its_versions_are_still_those_planned(
+        self, terminal
+    ):
+        terminal.run(ADDRESS, typed="dev\n")
+
+        assert f'planned = ["{FIRST}","{SECOND}"]' in terminal.calls_to("mongosh")[1]
+
+    def test_a_version_saved_during_the_removal_is_reported(self, terminal):
+        terminal.report.write_text(
+            json.dumps({"found": True, "guideId": GUIDE, "changed": True})
+        )
+
+        stopped = terminal.run(ADDRESS, typed="dev\n")
+
+        assert stopped.returncode == 1
+        assert "saved a version of the guide while it was being removed" in (
+            stopped.stderr
+        )
 
     def test_when_search_fails_it_stops_before_the_files_and_records(self, terminal):
         terminal.env["FAIL_CURL"] = "22"

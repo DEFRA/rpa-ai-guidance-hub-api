@@ -90,7 +90,7 @@ search=${SEARCH_API_BASE_URL:-https://rpa-ai-guidance-hub-search.$environment.cd
 # The Terminal's ~/.mongoshrc.js connects mongosh to the service's database, but
 # mongosh reads it only when it starts interactively, so load it first.
 run_js() {
-  mongosh --quiet --eval "load(\"$HOME/.mongoshrc.js\"); const guideId = \"$guide\", mode = \"$1\";
+  mongosh --quiet --eval "load(\"$HOME/.mongoshrc.js\"); const guideId = \"$guide\", mode = \"$1\", planned = ${2:-null};
 $(cat "$here/remove_guide.js")" | tail -n 1
 }
 
@@ -127,8 +127,10 @@ if [[ $typed != "$environment" ]]; then
 fi
 
 again="Run it again to finish: nothing after this step was removed."
+# No request to search may hang the run.
+curl_seconds=${CURL_SECONDS:-10}
 for version in $(jq -r '.versionIds[]' <<<"$plan"); do
-  curl -fsS -o /dev/null -X DELETE "$search/documents/$guide/versions/$version" ||
+  curl -fsS --max-time "$curl_seconds" -o /dev/null -X DELETE "$search/documents/$guide/versions/$version" ||
     fail "Could not remove version $version from search. $again"
 done
 # Search removes in the background. It answers 404 here once no published
@@ -136,7 +138,7 @@ done
 checks=${SEARCH_CHECKS:-24}
 gone=false
 for ((check = 1; check <= checks; check++)); do
-  status=$(curl -sS -o /dev/null -w '%{http_code}' "$search/v1/documents/$guide/matches?q=guide" || true)
+  status=$(curl -sS --max-time "$curl_seconds" -o /dev/null -w '%{http_code}' "$search/v1/documents/$guide/matches?q=guide" || true)
   if [[ $status == 404 ]]; then
     gone=true
     break
@@ -148,6 +150,9 @@ echo "Search no longer has it."
 for folder in $(jq -r '.folders[]' <<<"$plan"); do
   aws s3 rm --recursive --quiet "$folder" || fail "Could not remove the files in $folder. $again"
 done
-[[ $(jq -r .found <<<"$(run_js remove)") == true ]] || fail "Could not remove the records. $again"
+removed=$(run_js remove "$(jq -c .versionIds <<<"$plan")")
+[[ $(jq -r .found <<<"$removed") == true ]] || fail "Could not remove the records. $again"
+[[ $(jq -r '.changed // false' <<<"$removed") != true ]] ||
+  fail "Someone saved a version of the guide while it was being removed. Run it again to remove that too."
 
 echo "Removed \"$title\" from $environment."
