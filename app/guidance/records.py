@@ -640,13 +640,17 @@ async def refresh_current(
         await _keep_current(database, found)
 
 
-async def give_documents_what_they_are_now(
+async def refresh_every_current(
     database: pymongo.asynchronous.database.AsyncDatabase,
 ) -> None:
-    """Give each document recorded before documents kept what they are now
-    (`models.current`) its own. Idempotent, and called at startup; not needed once
-    every environment has run it."""
-    async for found in database[DOCUMENTS].find({models.CURRENT: {_EXISTS: False}}):
+    """`refresh_current` for every document, called at startup.
+
+    Every one, not only those without what they are now (`models.current`): while a
+    deploy rolls out, servers still running the code before keep saving versions
+    without refreshing it, and recording documents without it. Idempotent; not
+    needed once every environment runs code that reads it.
+    """
+    async for found in database[DOCUMENTS].find():
         await _keep_current(database, found)
 
 

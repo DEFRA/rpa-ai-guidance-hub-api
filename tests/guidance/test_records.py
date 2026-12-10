@@ -427,8 +427,10 @@ class TestWhatAGuideIsNow:
         assert await records.find(database, document_id) is None
 
 
-class TestGivingDocumentsWhatTheyAreNow:
-    """Documents recorded before documents kept what they are now are given it."""
+class TestRefreshingEveryCurrent:
+    """Documents recorded before documents kept what they are now are given it, and
+    those a server running the code before saved a version of are brought up to
+    date."""
 
     @staticmethod
     async def _recorded_before(
@@ -453,14 +455,14 @@ class TestGivingDocumentsWhatTheyAreNow:
             database, None, {"owner": "first"}, {"owner": "second"}
         )
 
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
 
         assert (await _now_of(database, guide))["metadata"] == {"owner": "second"}
 
     async def test_one_whose_latest_version_kept_none_is_given_its_own(self, database):
         guide = await self._recorded_before(database, {"owner": "own"}, None)
 
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
 
         assert (await _now_of(database, guide))["metadata"] == {"owner": "own"}
 
@@ -468,18 +470,39 @@ class TestGivingDocumentsWhatTheyAreNow:
         guide = await self._recorded_before(database, {"owner": "own"})
         recorded = await database[records.DOCUMENTS].find_one({"_id": guide})
 
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
 
         now = await _now_of(database, guide)
         assert now[models.UPDATED_AT] == recorded["createdAt"]
         assert now[models.CURRENT_VERSION_ID] is None
 
+    async def test_one_saved_by_a_server_running_the_code_before_is_brought_up_to_date(
+        self, database
+    ):
+        document_id = ids.new_document_id()
+        start = dt.datetime.now(tz=dt.UTC)
+        await records.create_version(
+            database, _made_at(document_id, start, {"owner": "first"})
+        )
+        await records.create(database, _document(document_id, str(uuid.uuid4())))
+        # Saved without refreshing what the document keeps of it now.
+        later = _made_at(
+            document_id, start + dt.timedelta(seconds=1), {"owner": "second"}
+        )
+        await records.create_version(database, later)
+
+        await records.refresh_every_current(database)
+
+        now = await _now_of(database, document_id)
+        assert now["metadata"] == {"owner": "second"}
+        assert now[models.CURRENT_VERSION_ID] == later.id
+
     async def test_giving_them_again_changes_nothing(self, database):
         guide = await self._recorded_before(database, None, {"owner": "first"})
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
         given = await _now_of(database, guide)
 
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
 
         assert await _now_of(database, guide) == given
 
@@ -499,7 +522,7 @@ class TestGivingDocumentsWhatTheyAreNow:
             await self._recorded_before(database, None, {"systems": ["x"]}),
         ]
 
-        await records.give_documents_what_they_are_now(database)
+        await records.refresh_every_current(database)
 
         listed = await records.list_documents(
             database, metadata={}, after=None, limit=len(guides)
