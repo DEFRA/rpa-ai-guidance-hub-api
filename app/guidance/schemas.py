@@ -309,11 +309,13 @@ def counts_from_model(
 class DocumentPage(pydantic.BaseModel):
     """One page of documents; `nextCursor` is null on the last. `counts` has, for
     each filter by its name (`scheme`, `system`, `audience`), the values the guides
-    have, each with how many, so a page can offer the filters from this one call."""
+    have, each with how many, so a page can offer the filters from this one call. It
+    is given with the first page only, and is null on the pages after: it is the same
+    on every page."""
 
     items: list[DocumentSummary]
     next_cursor: ids.DocumentId | None = pydantic.Field(alias="nextCursor")
-    counts: dict[str, list[OptionCount]]
+    counts: dict[str, list[OptionCount]] | None
 
     model_config = pydantic.ConfigDict(populate_by_name=True)
 
@@ -322,7 +324,7 @@ class DocumentPage(pydantic.BaseModel):
         return cls(
             items=[DocumentSummary.from_model(item) for item in page.items],
             nextCursor=page.next_cursor,
-            counts=counts_from_model(page.counts),
+            counts=None if page.counts is None else counts_from_model(page.counts),
         )
 
 

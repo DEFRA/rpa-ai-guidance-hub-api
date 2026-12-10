@@ -316,7 +316,8 @@ async def list_page(  # noqa: PLR0913 - each is a separate part of the query
     sort: str = "updated-newest",
 ) -> models.DocumentPage:
     """A page of documents, in order of when each last changed, each with its
-    newest version, and every filter's values with their counts.
+    newest version, and, on the first page, every filter's values with their counts:
+    they are the same on every page, and counting reads every guide.
 
     A document matches a filter if it has any of the values given, and must match
     every filter given. `after` is the last document of the previous page.
@@ -346,5 +347,5 @@ async def list_page(  # noqa: PLR0913 - each is a separate part of the query
             for document in documents
         ],
         next_cursor=documents[-1].id if len(found) > limit else None,
-        counts=await option_counts(database, metadata),
+        counts=None if after is not None else await option_counts(database, metadata),
     )
