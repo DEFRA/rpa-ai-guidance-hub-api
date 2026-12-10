@@ -51,6 +51,7 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
     await guide_links.ensure_indexes(database)
     await link_choices.ensure_indexes(database)
     await user_records.convert_pins_kept_as_ids(database)
+    await records.give_documents_what_they_are_now(database)
 
     s3_client = s3.get_s3_client()
     # In the background, as it reads every such guide's content: no request waits.

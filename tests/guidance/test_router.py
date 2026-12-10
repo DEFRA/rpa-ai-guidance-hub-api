@@ -164,6 +164,13 @@ class FakeCollection:
             raise pymongo.errors.DuplicateKeyError(message)
         self.documents.append(document)
 
+    async def update_one(self, query: dict[str, Any], update: dict[str, Any]) -> None:
+        """Sets fields on the record under the query's `_id`, whatever else the query
+        asks: the conditions on what a document keeps are tested against a real
+        MongoDB (`test_records`)."""
+        for document in self._matching({"_id": query["_id"]}):
+            document.update(update["$set"])
+
     def _matching(self, query: dict[str, Any]) -> list[dict[str, Any]]:
         return [
             document

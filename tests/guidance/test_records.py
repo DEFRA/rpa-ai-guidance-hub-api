@@ -314,6 +314,207 @@ class TestAGuidesDetailsAreItsLatestVersions:
         assert found[guide].metadata == {"audience": ["b"]}
 
 
+def _as_stored(when: dt.datetime) -> dt.datetime:
+    """`when` as Mongo gives it back: to the millisecond, with no zone."""
+    return when.replace(microsecond=when.microsecond // 1000 * 1000, tzinfo=None)
+
+
+def _made_at(
+    document_id: ids.DocumentId,
+    when: dt.datetime,
+    details: dict | None = None,
+) -> models.Version:
+    return models.Version(
+        id=ids.new_version_id(),
+        document_id=document_id,
+        content_url=f"s3://d/{uuid.uuid4()}",
+        created_at=when,
+        metadata=details,
+    )
+
+
+async def _now_of(database, document_id: ids.DocumentId) -> dict:
+    """What the record of `document_id` keeps of it now."""
+    found = await database[records.DOCUMENTS].find_one({"_id": document_id})
+    return found[models.CURRENT]
+
+
+class TestWhatAGuideIsNow:
+    """A document's record keeps what the guide is now: its latest version's details
+    and when it last changed, read as a list reads them."""
+
+    async def test_a_document_is_recorded_with_its_latest_versions_details(
+        self, database
+    ):
+        document_id = ids.new_document_id()
+        start = dt.datetime.now(tz=dt.UTC)
+        await records.create_version(
+            database, _made_at(document_id, start, {"schemes": ["a"]})
+        )
+        latest = _made_at(
+            document_id,
+            start + dt.timedelta(seconds=1),
+            {"schemes": ["b", models.NOT_SCHEME_SPECIFIC], "owner": "o"},
+        )
+        await records.create_version(database, latest)
+
+        await records.create(database, _document(document_id, str(uuid.uuid4())))
+
+        assert await _now_of(database, document_id) == {
+            "metadata": {"schemes": ["b"], "owner": "o"},
+            models.UPDATED_AT: _as_stored(latest.created_at),
+            models.CURRENT_VERSION_ID: latest.id,
+        }
+
+    async def test_a_document_with_no_version_is_what_it_was_recorded_as(
+        self, database
+    ):
+        document_id = ids.new_document_id()
+        document = _document(document_id, str(uuid.uuid4()), {"owner": "own"})
+
+        await records.create(database, document)
+
+        assert await _now_of(database, document_id) == {
+            "metadata": {"owner": "own"},
+            models.UPDATED_AT: _as_stored(document.created_at),
+            models.CURRENT_VERSION_ID: None,
+        }
+
+    async def test_a_later_version_is_made_what_the_guide_is_now(self, database):
+        document_id = ids.new_document_id()
+        start = dt.datetime.now(tz=dt.UTC)
+        await records.create_version(
+            database, _made_at(document_id, start, {"owner": "first"})
+        )
+        await records.create(database, _document(document_id, str(uuid.uuid4())))
+        later = _made_at(
+            document_id, start + dt.timedelta(seconds=1), {"owner": "second"}
+        )
+        await records.create_version(database, later)
+
+        await records.refresh_current(database, document_id)
+
+        now = await _now_of(database, document_id)
+        assert now["metadata"] == {"owner": "second"}
+        assert now[models.CURRENT_VERSION_ID] == later.id
+
+    async def test_what_is_kept_of_a_later_version_is_not_taken_back(self, database):
+        """As when a slower save of an earlier version refreshes after a later one."""
+        document_id = ids.new_document_id()
+        start = dt.datetime.now(tz=dt.UTC)
+        await records.create_version(
+            database, _made_at(document_id, start, {"owner": "first"})
+        )
+        await records.create(database, _document(document_id, str(uuid.uuid4())))
+        later = {
+            "metadata": {"owner": "later"},
+            models.UPDATED_AT: _as_stored(start + dt.timedelta(hours=1)),
+            models.CURRENT_VERSION_ID: ids.new_version_id(),
+        }
+        await database[records.DOCUMENTS].update_one(
+            {"_id": document_id}, {"$set": {models.CURRENT: later}}
+        )
+
+        await records.refresh_current(database, document_id)
+
+        assert await _now_of(database, document_id) == later
+
+    async def test_a_document_that_is_not_there_is_left_alone(self, database):
+        document_id = ids.new_document_id()
+
+        await records.refresh_current(database, document_id)
+
+        assert await records.find(database, document_id) is None
+
+
+class TestGivingDocumentsWhatTheyAreNow:
+    """Documents recorded before documents kept what they are now are given it."""
+
+    @staticmethod
+    async def _recorded_before(
+        database, own: dict | None, *given: dict | None
+    ) -> ids.DocumentId:
+        """A document recorded as one was before, with `own` details and a version
+        for each of `given`, oldest first."""
+        document_id = ids.new_document_id()
+        start = dt.datetime.now(tz=dt.UTC)
+        for n, details in enumerate(given):
+            await records.create_version(
+                database,
+                _made_at(document_id, start + dt.timedelta(seconds=n), details),
+            )
+        await database[records.DOCUMENTS].insert_one(
+            _document(document_id, str(uuid.uuid4()), own).to_document()
+        )
+        return document_id
+
+    async def test_each_is_given_its_latest_versions_details(self, database):
+        guide = await self._recorded_before(
+            database, None, {"owner": "first"}, {"owner": "second"}
+        )
+
+        await records.give_documents_what_they_are_now(database)
+
+        assert (await _now_of(database, guide))["metadata"] == {"owner": "second"}
+
+    async def test_one_whose_latest_version_kept_none_is_given_its_own(self, database):
+        guide = await self._recorded_before(database, {"owner": "own"}, None)
+
+        await records.give_documents_what_they_are_now(database)
+
+        assert (await _now_of(database, guide))["metadata"] == {"owner": "own"}
+
+    async def test_one_with_no_version_is_given_when_it_was_recorded(self, database):
+        guide = await self._recorded_before(database, {"owner": "own"})
+        recorded = await database[records.DOCUMENTS].find_one({"_id": guide})
+
+        await records.give_documents_what_they_are_now(database)
+
+        now = await _now_of(database, guide)
+        assert now[models.UPDATED_AT] == recorded["createdAt"]
+        assert now[models.CURRENT_VERSION_ID] is None
+
+    async def test_giving_them_again_changes_nothing(self, database):
+        guide = await self._recorded_before(database, None, {"owner": "first"})
+        await records.give_documents_what_they_are_now(database)
+        given = await _now_of(database, guide)
+
+        await records.give_documents_what_they_are_now(database)
+
+        assert await _now_of(database, guide) == given
+
+    async def test_what_each_is_given_is_what_the_list_works_out(self, database):
+        """Each guide's details, and the order guides are listed in, are what the
+        list works out from their versions."""
+        await database[records.DOCUMENTS].delete_many({})
+        guides = [
+            await self._recorded_before(database, {"schemes": ["own"]}),
+            await self._recorded_before(database, {"schemes": ["own"]}, None),
+            await self._recorded_before(
+                database, None, {"schemes": ["a"]}, {"schemes": ["b"]}
+            ),
+            await self._recorded_before(
+                database, None, {"schemes": [models.NOT_SCHEME_SPECIFIC]}
+            ),
+            await self._recorded_before(database, None, {"systems": ["x"]}),
+        ]
+
+        await records.give_documents_what_they_are_now(database)
+
+        listed = await records.list_documents(
+            database, metadata={}, after=None, limit=len(guides)
+        )
+        now = {guide: await _now_of(database, guide) for guide in guides}
+        assert {d.id: d.metadata for d in listed} == {
+            guide: now[guide].get("metadata") for guide in guides
+        }
+        assert [d.id for d in listed] == sorted(
+            guides,
+            key=lambda guide: (now[guide][models.UPDATED_AT], guide),
+            reverse=True,
+        )
+
+
 class TestLatestVersions:
     async def test_each_document_gets_its_newest_version_and_none_without(
         self, database
