@@ -76,7 +76,10 @@ environment=${ENVIRONMENT:-$(environment_of "$mongo_host" protected.cdp)}
 
 address_host=${address,,}
 address_host=${address_host#*://}
-address_host=${address_host%%/*}
+address_host=${address_host%%[/?#]*}
+address_host=${address_host##*@}
+address_host=${address_host%%:*}
+address_host=${address_host%.}
 address_environment=$(environment_of "$address_host" cdp-int.defra.cloud)
 if [[ -n $address_environment && $address_environment != "$environment" ]]; then
   fail "That guide is in $address_environment, but this Terminal is in $environment."

@@ -150,8 +150,19 @@ class TestTheAddress:
         assert (refused.returncode, terminal.tools_called()) == (1, [])
         assert "is not the address of a guide's page" in refused.stderr
 
-    def test_an_address_in_another_environment_is_refused(self, terminal):
-        refused = terminal.run(ADDRESS.replace(".dev.", ".test."))
+    @pytest.mark.parametrize(
+        "address",
+        [
+            ADDRESS.replace(".dev.", ".test."),
+            ADDRESS.replace(".dev.", ".test.").replace(".cloud/", ".cloud:443/"),
+            ADDRESS.replace(".dev.", ".test.").replace("https://", "https://someone@"),
+            ADDRESS.replace(".dev.", ".test.").replace(".cloud/", ".cloud./"),
+            ADDRESS.replace(".dev.", ".TEST.").upper().replace(GUIDE.upper(), GUIDE),
+        ],
+        ids=["plain", "with-a-port", "with-a-user", "with-a-final-dot", "upper-case"],
+    )
+    def test_an_address_in_another_environment_is_refused(self, terminal, address):
+        refused = terminal.run(address)
 
         assert (refused.returncode, terminal.tools_called()) == (1, [])
         assert "is in test, but this Terminal is in dev" in refused.stderr
