@@ -19,6 +19,8 @@ class ServiceCaller:
 
 class KnownCallers(StrEnum):
     GUIDANCE_HUB_UI = "rpa-ai-guidance-hub-ui"
+    # The API's own role, as its CDP Terminal has it: the guide data scripts run there.
+    GUIDANCE_HUB_API = "rpa-ai-guidance-hub-api"
 
 
 CALLERS_BY_NAME: dict[str, ServiceCaller] = {

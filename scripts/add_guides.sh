@@ -10,7 +10,7 @@
 # skip and send, and asks you to type the environment's name first. `--dry-run` only
 # says so. `--only` takes just that guide, by its number in the manifest. Each guide
 # loaded is done once search has it. A run that stops part way can be run again. It
-# needs mongosh, curl, jq and sha256sum, and add_guides.js beside it.
+# needs mongosh, curl, aws, jq and sha256sum, and add_guides.js beside it.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,7 +76,8 @@ bucket=${SOURCE_DOCS_S3_BUCKET:-$bucket}
 # No request may hang the run: a document's upload takes the longest.
 curl_seconds=${CURL_SECONDS:-60}
 reply=$(mktemp)
-trap 'rm -f "$reply"' EXIT
+headers=$(mktemp)
+trap 'rm -f "$reply" "$headers"' EXIT
 status=
 
 # A path as curl's -F reads it inside double quotes: commas and semicolons stay part
@@ -86,14 +87,33 @@ form_path() {
   echo "${path//\"/\\\"}"
 }
 
+# Where USE_AUTH is on, the hub takes an STS web identity token made for it, from a
+# role it knows: this Terminal's role is the API's own. A token lasts five minutes, so
+# each request to the hub gets its own, from a file so it is on no command line. With
+# none to be had, the request goes without, and the hub's answer says if it needs one.
+hub_headers() {
+  local token
+  : >"$headers"
+  token=$(aws sts get-web-identity-token --audience rpa_ai_guidance_hub_api \
+    --signing-algorithm RS256 --query WebIdentityToken --output text 2>/dev/null) || token=
+  if [[ -n $token ]]; then
+    echo "Authorization: Bearer $token" >"$headers"
+  fi
+}
+
 # Send a request, keep its reply in $reply and its HTTP status in $status.
 request() {
   local method=$1 url=$2 data=${3:-}
+  : >"$headers"
+  if [[ $url == "$api"/* ]]; then
+    hub_headers
+  fi
   if [[ -n $data ]]; then
     status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -X "$method" \
-      -H 'Content-Type: application/json' --data "$data" "$url") || status=000
+      -H @"$headers" -H 'Content-Type: application/json' --data "$data" "$url") || status=000
   else
-    status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -X "$method" "$url") || status=000
+    status=$(curl -sS --max-time "$curl_seconds" -o "$reply" -w '%{http_code}' -X "$method" \
+      -H @"$headers" "$url") || status=000
   fi
 }
 

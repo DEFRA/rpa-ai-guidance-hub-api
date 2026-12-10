@@ -56,7 +56,13 @@ form = after("-F")
 method = after("-X") or ("POST" if form else "GET")
 calls = pathlib.Path(os.environ["CALLS"])
 earlier = [json.loads(line) for line in calls.read_text().splitlines()]
-call = {{"tool": "curl", "method": method, "url": url, "data": after("--data"), "form": form}}
+headers = []
+for index, arg in enumerate(args[:-1]):
+    if arg == "-H":
+        given = args[index + 1]
+        headers += pathlib.Path(given[1:]).read_text().splitlines() if given.startswith("@") else [given]
+call = {{"tool": "curl", "method": method, "url": url, "data": after("--data"), "form": form,
+         "headers": headers}}
 with calls.open("a") as log:
     log.write(json.dumps(call) + "\\n")
 
@@ -132,6 +138,24 @@ cat "$KNOWN"
 """
 
 
+AWS = """#!/usr/bin/env bash
+# Answers `aws sts get-web-identity-token` with a new token each time, as STS does.
+printf '{"tool": "aws", "args": %s}\\n' "$(printf '%s' "$*" | jq -Rs .)" >>"$CALLS"
+[[ -z ${FAIL_AWS:-} ]] || exit 254
+echo "token-$(grep -c '"tool": "aws"' "$CALLS")"
+"""
+
+
+def _bearer(call: dict[str, Any]) -> str | None:
+    """The token a request carried, if any."""
+    given = [
+        header.removeprefix("Authorization: Bearer ")
+        for header in call["headers"]
+        if header.startswith("Authorization: Bearer ")
+    ]
+    return given[0] if given else None
+
+
 class Terminal:
     """A CDP Terminal in dev, with a folder of guides and their manifest beside the
     script: the stand-ins first on the path, and what they were asked to do."""
@@ -141,7 +165,7 @@ class Terminal:
         self.calls.touch()
         tools = tmp_path / "tools"
         tools.mkdir()
-        for name, text in (("curl", CURL), ("mongosh", MONGOSH)):
+        for name, text in (("curl", CURL), ("mongosh", MONGOSH), ("aws", AWS)):
             tool = tools / name
             tool.write_text(text)
             tool.chmod(0o755)
@@ -475,6 +499,30 @@ class TestLoad:
         assert terminal.asked("/upload-and-scan/upload-1")[0]["form"] == (
             f'file=@"{terminal.guides}/{quoted}";type={DOCX}'
         )
+
+    def test_each_request_to_the_hub_has_a_token_of_its_own_and_no_other_has_one(
+        self, terminal
+    ):
+        terminal.run(typed="dev\n")
+
+        sent = [
+            (call["url"].startswith(API), _bearer(call))
+            for call in terminal.calls_made()
+            if call["tool"] == "curl"
+        ]
+        to_hub = [token for hub, token in sent if hub]
+        assert (len(set(to_hub)), None in to_hub) == (len(to_hub), False)
+        assert [token for hub, token in sent if not hub] == [None] * (
+            len(sent) - len(to_hub)
+        )
+
+    def test_with_no_token_to_be_had_it_asks_the_hub_without_one(self, terminal):
+        terminal.env["FAIL_AWS"] = "1"
+
+        loaded = terminal.run(typed="dev\n")
+
+        assert loaded.returncode == 0, loaded.stderr
+        assert [_bearer(call) for call in terminal.asked("/guides")] == [None, None]
 
     def test_the_uploader_can_be_told_another_address_to_call_the_hub_back_at(
         self, terminal
