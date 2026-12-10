@@ -263,6 +263,8 @@ class ConversionHandler:
                 self._database,
                 job.request.document_for(job.document_id, version.created_at),
             )
+            # A later version's document is there already, keeping the version before.
+            await records.refresh_current(self._database, document.id)
         return document, version
 
     async def _converted(self, job: ConversionJob, attempt: _Attempt) -> models.Version:
