@@ -71,12 +71,7 @@ function plan() {
   };
 }
 
-function remove() {
-  const changed = JSON.stringify(versionIds()) !== JSON.stringify([...(expected ?? [])].sort());
-  if (expected !== null && changed) {
-    return { found: true, guideId, changed: true };
-  }
-  const removed = counts();
+function removeUsersReferences() {
   db.users.updateMany({ "pins.documentId": guide }, { $pull: { pins: byGuide } });
   db.users.updateMany(
     { "recentlyOpened.documentId": guide },
@@ -86,11 +81,23 @@ function remove() {
     { "cases.bookmarks.documentId": guide },
     { $pull: { "cases.$[].bookmarks": byGuide } },
   );
+}
+
+function remove() {
+  const changed = JSON.stringify(versionIds()) !== JSON.stringify([...(expected ?? [])].sort());
+  if (expected !== null && changed) {
+    return { found: true, guideId, changed: true };
+  }
+  const removed = counts();
+  removeUsersReferences();
   db.link_choices.deleteMany({ guideId: guide });
   db.document_staging.deleteMany(staged);
   db.guide_links.deleteOne({ _id: guide });
   db.document_versions.deleteMany(byGuide);
   removed.guides = db.documents.deleteOne({ _id: guide }).deletedCount;
+  // A user may have pinned, bookmarked or opened the guide meanwhile. The API takes
+  // no more of those now the guide is gone, so a second pass leaves none.
+  removeUsersReferences();
   return { found: true, guideId, removed };
 }
 
