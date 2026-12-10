@@ -47,7 +47,9 @@ STAND_IN = """#!/usr/bin/env bash
 called="$(basename "$0") $*"
 echo "${called//$'\\n'/ }" >>"$CALLS"
 case "$(basename "$0") $*" in
-  *'mode = "plan"'*) cat "$PLAN" ;;
+  *'mode = "plan"'*)
+    planned=$(grep -c 'mode = "plan"' "$CALLS")
+    if [[ -f $PLAN.$planned ]]; then cat "$PLAN.$planned"; else cat "$PLAN"; fi ;;
   *'mode = "remove"'*) cat "$REPORT" ;;
   *'/matches'*)
     asked=$(grep -c '/matches' "$CALLS")
@@ -264,6 +266,7 @@ class TestRemove:
             "curl",
             "curl",
             "curl",
+            "mongosh",
             "aws",
             "mongosh",
         ]
@@ -274,7 +277,7 @@ class TestRemove:
             f"-sS --max-time 10 -o /dev/null -w %{{http_code}} {search}/v1/documents/{GUIDE}/matches?q=guide",
         ]
         assert terminal.calls_to("aws") == [f"s3 rm --recursive --quiet {FOLDER}"]
-        assert 'mode = "remove"' in terminal.calls_to("mongosh")[1]
+        assert 'mode = "remove"' in terminal.calls_to("mongosh")[2]
 
     def test_it_reports_what_it_removed(self, terminal):
         removed = terminal.run(ADDRESS, typed="dev\n")
@@ -294,7 +297,20 @@ class TestRemove:
     ):
         terminal.run(ADDRESS, typed="dev\n")
 
-        assert f'planned = ["{FIRST}","{SECOND}"]' in terminal.calls_to("mongosh")[1]
+        assert f'planned = ["{FIRST}","{SECOND}"]' in terminal.calls_to("mongosh")[2]
+
+    def test_a_version_saved_before_the_files_go_stops_it_before_them(self, terminal):
+        third = "01a22c25-0000-7000-8000-000000000003"
+        terminal.plan.with_suffix(".json.2").write_text(
+            json.dumps({**PLAN, "versionIds": [FIRST, SECOND, third]})
+        )
+
+        stopped = terminal.run(ADDRESS, typed="dev\n")
+
+        assert (stopped.returncode, "aws" in terminal.tools_called()) == (1, False)
+        assert "saved a version of the guide while it was being removed" in (
+            stopped.stderr
+        )
 
     def test_a_version_saved_during_the_removal_is_reported(self, terminal):
         terminal.report.write_text(
@@ -327,6 +343,7 @@ class TestRemove:
             "curl",
             "curl",
             "curl",
+            "mongosh",
             "aws",
             "mongosh",
         ]

@@ -148,12 +148,15 @@ for ((check = 1; check <= checks; check++)); do
 done
 $gone || fail "Search still has it. $again"
 echo "Search no longer has it."
+saved="Someone saved a version of the guide while it was being removed. Run it again to remove that too."
+# A version saved since the plan keeps its files: check before any go.
+[[ $(run_js plan | jq -c .versionIds) == "$(jq -c .versionIds <<<"$plan")" ]] || fail "$saved"
 for folder in $(jq -r '.folders[]' <<<"$plan"); do
   aws s3 rm --recursive --quiet "$folder" || fail "Could not remove the files in $folder. $again"
 done
 removed=$(run_js remove "$(jq -c .versionIds <<<"$plan")")
 [[ $(jq -r .found <<<"$removed") == true ]] || fail "Could not remove the records. $again"
 [[ $(jq -r '.changed // false' <<<"$removed") != true ]] ||
-  fail "Someone saved a version of the guide while it was being removed. Run it again to remove that too."
+  fail "$saved"
 
 echo "Removed \"$title\" from $environment."
