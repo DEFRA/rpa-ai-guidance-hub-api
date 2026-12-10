@@ -178,7 +178,7 @@ def _counted(counted, name: str) -> list[tuple[str, str]]:
     """The dimension and value of each count under `name`, in order."""
     return [
         next(iter(call.args[2].items()))
-        for call in counted.await_args_list
+        for call in counted.call_args_list
         if call.args[0] == name
     ]
 

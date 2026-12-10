@@ -23,12 +23,12 @@ class TestRejected:
             ("FILE_DOWNLOAD_FAILED", "failed"),
         ],
     )
-    async def test_is_counted_by_the_reason_for_the_uploaders_code(
+    def test_is_counted_by_the_reason_for_the_uploaders_code(
         self, counted, code, reason
     ):
-        await upload_metrics.rejected(code)
+        upload_metrics.rejected(code)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             upload_metrics.REJECTED_METRIC, 1, {"Reason": reason}
         )
 
@@ -37,12 +37,12 @@ class TestRejected:
         [None, "", "FILE_VIRUS_1", "file_virus", "not a code"],
         ids=["none", "empty", "unknown code", "lower case", "spaces"],
     )
-    async def test_with_no_code_or_one_we_do_not_know_is_counted_as_failed(
+    def test_with_no_code_or_one_we_do_not_know_is_counted_as_failed(
         self, counted, code
     ):
         """Whatever the uploader sends is never made a dimension value itself."""
-        await upload_metrics.rejected(code)
+        upload_metrics.rejected(code)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             upload_metrics.REJECTED_METRIC, 1, {"Reason": "failed"}
         )

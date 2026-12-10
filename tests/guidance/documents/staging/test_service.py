@@ -118,12 +118,12 @@ class TestChecksAreCounted:
 
         await staging_service.validate_and_parse(document)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             upload_metrics.PARSE_METRIC, 1, {"Outcome": "parsed"}
         )
-        timed.assert_awaited_once()
-        assert timed.await_args.args[0] == upload_metrics.PARSE_DURATION_METRIC
-        assert timed.await_args.args[1] >= 0
+        timed.assert_called_once()
+        assert timed.call_args.args[0] == upload_metrics.PARSE_DURATION_METRIC
+        assert timed.call_args.args[1] >= 0
 
     async def test_a_file_that_is_not_a_document_is_counted_and_not_timed(
         self, staging_service, monkeypatch, counted, timed
@@ -139,10 +139,10 @@ class TestChecksAreCounted:
 
         await staging_service.validate_and_parse(document)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             upload_metrics.PARSE_METRIC, 1, {"Outcome": "invalid"}
         )
-        timed.assert_not_awaited()
+        timed.assert_not_called()
 
     async def test_a_check_that_itself_fails_is_counted_and_still_raises(
         self, staging_service, staging_store, counted, timed
@@ -155,10 +155,10 @@ class TestChecksAreCounted:
         with pytest.raises(botocore.exceptions.ClientError):
             await staging_service.validate_and_parse(document)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             upload_metrics.PARSE_METRIC, 1, {"Outcome": "error"}
         )
-        timed.assert_not_awaited()
+        timed.assert_not_called()
         staged = await staging_store.get("file-1")
         assert staged is not None
         assert staged.parsing_status == models.ParsingStatus.IN_PROGRESS

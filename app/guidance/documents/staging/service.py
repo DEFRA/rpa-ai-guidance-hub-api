@@ -34,16 +34,16 @@ class StagingService:
         except Exception:
             # Nothing marks the file's record, which stays in progress: counted, so
             # that an upload left unchecked is not only a line in the log.
-            await upload_metrics.parsed(upload_metrics.Parse.ERROR)
+            upload_metrics.parsed(upload_metrics.Parse.ERROR)
             raise
 
         elapsed = (time.perf_counter() - started) * 1000
 
         if parsed:
-            await upload_metrics.parsed(upload_metrics.Parse.PARSED)
-            await upload_metrics.parse_duration(elapsed)
+            upload_metrics.parsed(upload_metrics.Parse.PARSED)
+            upload_metrics.parse_duration(elapsed)
         else:
-            await upload_metrics.parsed(upload_metrics.Parse.INVALID)
+            upload_metrics.parsed(upload_metrics.Parse.INVALID)
 
     async def _parse(self, document: models.UploadedDocument) -> bool:
         """Whether the file is a Word document, recorded on its staging record."""

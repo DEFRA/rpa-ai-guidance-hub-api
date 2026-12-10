@@ -4,18 +4,20 @@ The same calls as the UI's `@defra/cdp-metrics`: `counter`, `millis`, `gauge` an
 `timer`, each with optional dimensions. An entry point calls `configure` once;
 until then, and when it is off, every call does nothing. Sending never raises.
 
+Like the UI, no caller waits for a metric to be sent: each call queues it and returns.
+
 Dimensions must have few values: never a term, user, guide, file or session id.
 """
 
-import asyncio
 import contextlib
 import logging
+import queue
+import threading
 import time
-from collections.abc import AsyncIterator, Mapping
-from concurrent import futures
+from collections.abc import Iterator, Mapping
 
 from aws_embedded_metrics import storage_resolution
-from aws_embedded_metrics.logger import metrics_logger_factory
+from aws_embedded_metrics.logger import metrics_logger, metrics_logger_factory
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +26,80 @@ COUNT = "Count"
 MILLISECONDS = "Milliseconds"
 NONE = "None"
 
+# Metrics waiting to be sent, past which more are dropped.
+PENDING_LIMIT = 1000
+# How often a run of dropped metrics is logged.
+_DROPPED_WARNING_SECONDS = 60
+
 _enabled = False
 
-# Sends run on a thread of their own, not the pool `asyncio.to_thread` shares with
-# S3 and SQS calls. The library sends over one socket with no timeout, so an agent
-# that stops reading would hold every send's thread; it holds only this one.
-_sender = futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics")
+
+class _Sender:
+    """Sends queued metrics on a daemon thread of its own.
+
+    The library sends over one socket with no timeout, so an agent that stops reading
+    holds that thread. Then the queue fills, later metrics are dropped, and nothing
+    else waits: not the callers, nor the threads shared with S3 and SQS calls.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._pending: queue.Queue[tuple[str, metrics_logger.MetricsLogger]] = (
+            queue.Queue(maxsize=limit)
+        )
+        self._thread: threading.Thread | None = None
+        self._start_lock = threading.Lock()
+        self._dropped_warned_at: float | None = None
+
+    def send(self, name: str, emf_logger: metrics_logger.MetricsLogger) -> None:
+        self._start()
+
+        try:
+            self._pending.put_nowait((name, emf_logger))
+        except queue.Full:
+            self._warn_dropped(name)
+
+    def join(self) -> None:
+        """Wait until every queued metric has been sent or failed: for tests."""
+        self._pending.join()
+
+    def _start(self) -> None:
+        with self._start_lock:
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._send_pending, name="metrics", daemon=True
+                )
+                self._thread.start()
+
+    def _send_pending(self) -> None:
+        while True:
+            name, emf_logger = self._pending.get()
+
+            try:
+                emf_logger.flush_sync()
+            except Exception:
+                logger.warning("Could not send metric %s", name, exc_info=True)
+            finally:
+                self._pending.task_done()
+
+    def _warn_dropped(self, name: str) -> None:
+        now = time.monotonic()
+
+        if (
+            self._dropped_warned_at is not None
+            and now - self._dropped_warned_at < _DROPPED_WARNING_SECONDS
+        ):
+            return
+
+        self._dropped_warned_at = now
+        logger.warning(
+            "Dropped metric %s: %d waiting to be sent, the agent may be stuck",
+            name,
+            self._limit,
+        )
+
+
+_sender = _Sender(PENDING_LIMIT)
 
 
 def configure(*, enabled: bool) -> None:
@@ -39,57 +109,51 @@ def configure(*, enabled: bool) -> None:
     _enabled = enabled
 
 
-async def counter(
+def counter(
     name: str, value: float = 1, dimensions: Mapping[str, str] | None = None
 ) -> None:
     """Count `value` occurrences of `name`."""
-    await _emit(name, value, COUNT, dimensions)
+    _emit(name, value, COUNT, dimensions)
 
 
-async def millis(
+def millis(
     name: str, value: float, dimensions: Mapping[str, str] | None = None
 ) -> None:
     """Record a duration of `value` milliseconds."""
-    await _emit(name, value, MILLISECONDS, dimensions)
+    _emit(name, value, MILLISECONDS, dimensions)
 
 
-async def gauge(
-    name: str, value: float, dimensions: Mapping[str, str] | None = None
-) -> None:
+def gauge(name: str, value: float, dimensions: Mapping[str, str] | None = None) -> None:
     """Record `value` as it is now, with no unit."""
-    await _emit(name, value, NONE, dimensions)
+    _emit(name, value, NONE, dimensions)
 
 
-@contextlib.asynccontextmanager
-async def timer(
-    name: str, dimensions: Mapping[str, str] | None = None
-) -> AsyncIterator[None]:
+@contextlib.contextmanager
+def timer(name: str, dimensions: Mapping[str, str] | None = None) -> Iterator[None]:
     """Time the block in milliseconds, whether it finishes or raises."""
     started = time.perf_counter()
 
     try:
         yield
     finally:
-        await millis(name, (time.perf_counter() - started) * 1000, dimensions)
+        millis(name, (time.perf_counter() - started) * 1000, dimensions)
 
 
-async def _emit(
+def _emit(
     name: str, value: float, unit: str, dimensions: Mapping[str, str] | None
 ) -> None:
-    """Send one metric with only the given dimensions, not the library's defaults."""
+    """Queue one metric with only the given dimensions, not the library's defaults."""
     if not _enabled:
         return
 
     try:
-        metrics_logger = metrics_logger_factory.create_metrics_logger()
+        emf_logger = metrics_logger_factory.create_metrics_logger()
 
-        metrics_logger.set_dimensions(dict(dimensions or {}))
-        metrics_logger.put_metric(
+        emf_logger.set_dimensions(dict(dimensions or {}))
+        emf_logger.put_metric(
             name, value, unit, storage_resolution.StorageResolution.STANDARD
         )
 
-        await asyncio.get_running_loop().run_in_executor(
-            _sender, metrics_logger.flush_sync
-        )
+        _sender.send(name, emf_logger)
     except Exception:
         logger.warning("Could not send metric %s", name, exc_info=True)

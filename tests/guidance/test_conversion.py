@@ -112,7 +112,7 @@ def _durations(timed, name: str) -> list[tuple[float, dict[str, str]]]:
     """The times sent under `name`, each with its dimensions."""
     return [
         (call.args[1], call.args[2])
-        for call in timed.await_args_list
+        for call in timed.call_args_list
         if call.args[0] == name
     ]
 
@@ -191,7 +191,7 @@ class TestConvertingAnUpload:
     ):
         await handler(body, last_delivery=False)
 
-        counted.assert_awaited_once_with(conversion.SAVED_METRIC)
+        counted.assert_called_once_with(conversion.SAVED_METRIC)
         [(milliseconds, dimensions)] = _durations(timed, conversion.DURATION_METRIC)
         assert dimensions == {"Size": "small"}
         assert milliseconds >= 0
@@ -231,8 +231,8 @@ class TestConvertingAnUpload:
         """It only finishes the save, so there is no conversion to time or size."""
         await handler(body, last_delivery=False)
 
-        counted.assert_awaited_once_with(conversion.SAVED_METRIC)
-        timed.assert_not_awaited()
+        counted.assert_called_once_with(conversion.SAVED_METRIC)
+        timed.assert_not_called()
 
     async def test_records_each_step_of_the_save_as_it_happens(
         self, handler, body, job, staging, converts
@@ -732,10 +732,10 @@ class TestAFailureRetryingCannotFix:
 
         await handler(body, last_delivery=False)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             conversion.FAILED_METRIC, 1, {"Outcome": "unfixable"}
         )
-        timed.assert_not_awaited()
+        timed.assert_not_called()
 
     @pytest.mark.usefixtures("converts", "timed")
     async def test_is_counted_when_it_cannot_be_recorded(
@@ -749,7 +749,7 @@ class TestAFailureRetryingCannotFix:
         with pytest.raises(RuntimeError):
             await handler(body, last_delivery=False)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             conversion.FAILED_METRIC, 1, {"Outcome": "unfixable"}
         )
 
@@ -809,10 +809,10 @@ class TestAnyOtherFailure:
         with pytest.raises(RuntimeError):
             await handler(body, last_delivery=last_delivery)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             conversion.FAILED_METRIC, 1, {"Outcome": outcome}
         )
-        timed.assert_not_awaited()
+        timed.assert_not_called()
 
     @pytest.mark.usefixtures("timed")
     async def test_on_its_last_delivery_is_counted_when_it_cannot_be_recorded(
@@ -826,7 +826,7 @@ class TestAnyOtherFailure:
         with pytest.raises(RuntimeError):
             await handler(body, last_delivery=True)
 
-        counted.assert_awaited_once_with(
+        counted.assert_called_once_with(
             conversion.FAILED_METRIC, 1, {"Outcome": "final"}
         )
 

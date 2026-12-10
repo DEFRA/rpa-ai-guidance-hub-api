@@ -54,19 +54,19 @@ class Parse(enum.StrEnum):
     ERROR = "error"
 
 
-async def callback(result: Callback) -> None:
-    await metrics.counter(CALLBACK_METRIC, 1, {"Result": result.value})
+def callback(result: Callback) -> None:
+    metrics.counter(CALLBACK_METRIC, 1, {"Result": result.value})
 
 
-async def rejected(error_code: str | None) -> None:
+def rejected(error_code: str | None) -> None:
     reason = _REJECTIONS.get(error_code or "", Rejection.FAILED)
 
-    await metrics.counter(REJECTED_METRIC, 1, {"Reason": reason.value})
+    metrics.counter(REJECTED_METRIC, 1, {"Reason": reason.value})
 
 
-async def parsed(outcome: Parse) -> None:
-    await metrics.counter(PARSE_METRIC, 1, {"Outcome": outcome.value})
+def parsed(outcome: Parse) -> None:
+    metrics.counter(PARSE_METRIC, 1, {"Outcome": outcome.value})
 
 
-async def parse_duration(milliseconds: float) -> None:
-    await metrics.millis(PARSE_DURATION_METRIC, milliseconds)
+def parse_duration(milliseconds: float) -> None:
+    metrics.millis(PARSE_DURATION_METRIC, milliseconds)

@@ -85,8 +85,8 @@ def size_of(images: int) -> str:
     return "medium" if images <= _MEDIUM_MAX_IMAGES else "large"
 
 
-async def _count_failure(outcome: str) -> None:
-    await metrics.counter(FAILED_METRIC, 1, {"Outcome": outcome})
+def _count_failure(outcome: str) -> None:
+    metrics.counter(FAILED_METRIC, 1, {"Outcome": outcome})
 
 
 @dataclasses.dataclass
@@ -109,20 +109,20 @@ class _Attempt:
                 (time.perf_counter() - started) * 1000
             )
 
-    async def count_saved(self, started: float) -> None:
+    def count_saved(self, started: float) -> None:
         # Measured first, so the time taken sending metrics is not counted in it.
         elapsed = (time.perf_counter() - started) * 1000
 
-        await metrics.counter(SAVED_METRIC)
+        metrics.counter(SAVED_METRIC)
 
         if self.converted is None:
             return
 
         stages = {**self.converted.stage_millis, **self.stage_millis}
         for name, milliseconds in stages.items():
-            await metrics.millis(STAGE_DURATION_METRIC, milliseconds, {"Stage": name})
+            metrics.millis(STAGE_DURATION_METRIC, milliseconds, {"Stage": name})
 
-        await metrics.millis(
+        metrics.millis(
             DURATION_METRIC, elapsed, {"Size": size_of(self.converted.images)}
         )
 
@@ -227,11 +227,11 @@ class ConversionHandler:
         except _UNFIXABLE as unfixable:
             logger.warning("Could not save file %s: %s", job.file_id, unfixable)
             # Counted first, so it is counted even when MongoDB is down.
-            await _count_failure("unfixable")
+            _count_failure("unfixable")
             await self._staging.fail_saving(job.file_id, str(unfixable))
 
         except Exception as failure:
-            await _count_failure("final" if last_delivery else "retrying")
+            _count_failure("final" if last_delivery else "retrying")
 
             if last_delivery:
                 await self._staging.fail_saving(job.file_id, str(failure))
@@ -239,7 +239,7 @@ class ConversionHandler:
             raise
 
         else:
-            await attempt.count_saved(started)
+            attempt.count_saved(started)
 
     async def _save(
         self, job: ConversionJob, attempt: _Attempt

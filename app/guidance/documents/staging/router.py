@@ -45,11 +45,11 @@ async def handle_callback(
     documents = payload.uploaded_documents()
 
     for error_code in payload.rejected_error_codes():
-        await upload_metrics.rejected(error_code)
+        upload_metrics.rejected(error_code)
 
     if not documents:
         logger.info("Callback named no completed file")
-        await upload_metrics.callback(upload_metrics.Callback.EMPTY)
+        upload_metrics.callback(upload_metrics.Callback.EMPTY)
         raise fastapi.HTTPException(status_code=fastapi.status.HTTP_204_NO_CONTENT)
 
     for document in documents:
@@ -60,10 +60,10 @@ async def handle_callback(
                 "Ignoring duplicate callback for file %s: already claimed",
                 document.file_id,
             )
-            await upload_metrics.callback(upload_metrics.Callback.DUPLICATE)
+            upload_metrics.callback(upload_metrics.Callback.DUPLICATE)
             continue
 
-        await upload_metrics.callback(upload_metrics.Callback.ACCEPTED)
+        upload_metrics.callback(upload_metrics.Callback.ACCEPTED)
         background_tasks.add_task(staging.validate_and_parse, document)
 
     return fastapi.Response(status_code=fastapi.status.HTTP_202_ACCEPTED)

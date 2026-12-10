@@ -477,19 +477,21 @@ metrics have the same shape:
 ```python
 from app.common import metrics
 
-await metrics.counter("ConversionSaved")
-await metrics.millis("SomeDuration", 120, {"Size": "small"})
-await metrics.gauge("SomeLevel", 3)
-async with metrics.timer("SomeOtherDuration"):
+metrics.counter("ConversionSaved")
+metrics.millis("SomeDuration", 120, {"Size": "small"})
+metrics.gauge("SomeLevel", 3)
+with metrics.timer("SomeOtherDuration"):
     ...
 ```
 
 **How it behaves**
 
 - **`ENABLE_METRICS` gates it.** The app's lifespan passes it to `metrics.configure`; when it is off, every call does nothing, so callers never check.
-- **It never raises.** Each metric is sent as it is made, to the CloudWatch agent
-  sidecar, from a worker thread so the event loop is not blocked. A metric that can't
-  be sent is logged as a warning and dropped.
+- **It never raises or waits.** Each call queues its metric and returns, as the UI
+  does. A thread of the helper's own sends each to the CloudWatch agent sidecar. A
+  metric that can't be sent is logged as a warning and dropped. If the agent stops
+  reading, up to 1,000 metrics wait, and any more are dropped, with a warning at most
+  once a minute.
 - **Dimensions:** the ones you pass replace the library's defaults. Keep their values
   few and fixed: never a term, user, guide, file or session id.
 
