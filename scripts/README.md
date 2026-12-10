@@ -15,11 +15,19 @@ rpa-ai-guidance hub backend.
   (`uv run task openapi-check`, part of `uv run task test`).
 - `check_raises.py` - fail if a `pytest.raises` block makes more than one call,
   so that only the call under test can raise (run by `uv run task lint`).
-- `build_payload.sh` - build `dist/manage-guide-data.sh`: one self-extracting shell
-  script holding the scripts run in the CDP Terminal (`remove_guide.sh` and
-  `remove_guide.js`), to upload through the Terminal's Files tab. There,
-  `bash manage-guide-data.sh` checks it, extracts the scripts into the current
-  folder, and says how to run each.
+- `pack_guide_data.sh` - build `dist/unpack_guide_data.sh`: one self-extracting shell
+  script holding the scripts run in the CDP Terminal, to upload through the
+  Terminal's Files tab. With `--guides <folder>`, it also holds the folder's
+  `manifest.json` and the documents it names. There, `bash unpack_guide_data.sh`
+  checks it, extracts it into the current folder, and says how to run each script.
+- `add_guides.sh` - in the CDP Terminal, load the guides a manifest names:
+  `./add_guides.sh [--dry-run] [--only <number>] [folder]`. It checks the whole
+  manifest first, skips each guide the hub has already by its SharePoint link, and
+  asks for the environment's name before it loads. Each document goes through
+  cdp-uploader and the hub's staging, as an upload from the hub's screens does, and
+  is done once search has it. When search does not have a guide the hub has
+  already, it has the hub send its guides to search again. It runs `add_guides.js`
+  with `mongosh` to find the guides the hub has.
 - `remove_guide.sh` - in the CDP Terminal, remove a guide and everything that refers
   to it (search entries, files, records, and users' pins, case bookmarks and recently
   opened entries): `./remove_guide.sh [--dry-run] <address of the guide's page>`. It

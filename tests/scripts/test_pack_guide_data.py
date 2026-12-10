@@ -1,4 +1,4 @@
-"""Building the guide data payload with `scripts/build_payload.sh`: one self-extracting
+"""Building the guide data payload with `scripts/pack_guide_data.sh`: one self-extracting
 shell script holding the scripts a developer runs in the CDP Terminal, carried there
 through its Files tab."""
 
@@ -11,7 +11,8 @@ import subprocess
 import pytest
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
-CARRIED = ("remove_guide.sh", "remove_guide.js")
+CARRIED = ("add_guides.sh", "add_guides.js", "remove_guide.sh", "remove_guide.js")
+RUN = ["Run: ./add_guides.sh", "Run: ./remove_guide.sh"]
 BASH = str(shutil.which("bash"))
 
 
@@ -32,16 +33,16 @@ def repository(tmp_path) -> pathlib.Path:
     """A copy of the repository's scripts, so a build writes nothing in the real one."""
     copy = tmp_path / "repository"
     (copy / "scripts").mkdir(parents=True)
-    for name in ("build_payload.sh", *CARRIED):
+    for name in ("pack_guide_data.sh", *CARRIED):
         shutil.copy2(SCRIPTS / name, copy / "scripts" / name)
     return copy
 
 
 @pytest.fixture
 def payload(repository) -> pathlib.Path:
-    built = _run(BASH, "scripts/build_payload.sh", cwd=repository)
+    built = _run(BASH, "scripts/pack_guide_data.sh", cwd=repository)
     assert (built.returncode, built.stderr) == (0, "")
-    return repository / "dist" / "manage-guide-data.sh"
+    return repository / "dist" / "unpack_guide_data.sh"
 
 
 @pytest.fixture
@@ -57,20 +58,20 @@ def _contents(folder: pathlib.Path) -> dict[str, bytes]:
 
 class TestBuild:
     def test_with_nothing_given_it_builds_dist_guide_data_and_says_so(self, repository):
-        built = _run(BASH, "scripts/build_payload.sh", cwd=repository)
+        built = _run(BASH, "scripts/pack_guide_data.sh", cwd=repository)
 
         assert (
             built.stdout,
-            (repository / "dist" / "manage-guide-data.sh").is_file(),
+            (repository / "dist" / "unpack_guide_data.sh").is_file(),
         ) == (
-            f"Built {repository / 'dist' / 'manage-guide-data.sh'}\n",
+            f"Built {repository / 'dist' / 'unpack_guide_data.sh'}\n",
             True,
         )
 
     def test_it_builds_where_it_is_told(self, repository, tmp_path):
         output = tmp_path / "elsewhere.sh"
 
-        _run(BASH, "scripts/build_payload.sh", output, cwd=repository)
+        _run(BASH, "scripts/pack_guide_data.sh", output, cwd=repository)
 
         assert output.is_file()
 
@@ -106,7 +107,7 @@ class TestExtract:
 
         ran = _run("./remove_guide.sh", cwd=terminal)
         assert (extracted.stdout.splitlines()[1:], ran.returncode) == (
-            ["Run: ./remove_guide.sh"],
+            RUN,
             2,
         )
 
@@ -118,7 +119,7 @@ class TestExtract:
 
         extracted = _run(BASH, uploaded.name, cwd=terminal)
 
-        assert extracted.stdout.splitlines()[1:] == ["Run: ./remove_guide.sh"]
+        assert extracted.stdout.splitlines()[1:] == RUN
 
     def test_a_changed_payload_extracts_nothing_and_says_why(self, payload, terminal):
         lines = payload.read_text().splitlines(keepends=True)
@@ -138,3 +139,46 @@ class TestExtract:
 
         built = payload.read_text().splitlines()[1].removeprefix("# ")
         assert extracted.stdout.splitlines()[0] == built
+
+
+@pytest.fixture
+def guides(tmp_path) -> pathlib.Path:
+    """A folder of guides as a developer gathers them: their documents, the
+    manifest, and a file Windows left beside a document."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "Claims Guide.docx").write_bytes(b"The text of the claims guide")
+    (folder / "Claims Guide.docx:sec.endpointdlp").write_bytes(b"Not a document")
+    (folder / "manifest.json").write_text('{"guides": [{"file": "Claims Guide.docx"}]}')
+    return folder
+
+
+class TestGuides:
+    def test_it_carries_the_manifest_and_the_documents_it_names(
+        self, repository, guides, terminal
+    ):
+        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
+
+        _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
+
+        assert _contents(terminal / "guides") == {
+            name: (guides / name).read_bytes()
+            for name in ("manifest.json", "Claims Guide.docx")
+        }
+
+    def test_a_document_the_manifest_names_but_the_folder_lacks_stops_the_build(
+        self, repository, guides
+    ):
+        (guides / "Claims Guide.docx").unlink()
+
+        built = _run(
+            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
+        )
+
+        assert (built.returncode, (repository / "dist").exists()) == (1, False)
+        assert f"{guides} has no Claims Guide.docx" in built.stderr
+
+    def test_without_guides_it_carries_none(self, payload, terminal):
+        _run(BASH, payload, cwd=terminal)
+
+        assert not (terminal / "guides").exists()
