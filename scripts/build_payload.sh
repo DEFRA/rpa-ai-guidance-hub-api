@@ -23,7 +23,7 @@ for name in "${carried[@]}"; do
   cp -p "$here/$name" "$staging/$name"
 done
 
-encoded=$(tar -C "$staging" -czf - . | base64 -w 76)
+encoded=$(tar -C "$staging" -czf - "${carried[@]}" | base64 -w 76)
 checksum=$(printf '%s\n' "$encoded" | sha256sum | cut -d ' ' -f 1)
 commit=$(git -C "$here" describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
 

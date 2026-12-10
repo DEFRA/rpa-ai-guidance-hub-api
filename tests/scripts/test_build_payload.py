@@ -89,6 +89,13 @@ class TestExtract:
             name: (SCRIPTS / name).read_bytes() for name in CARRIED
         }
 
+    def test_it_leaves_the_folder_it_extracts_into_as_it_was(self, payload, terminal):
+        terminal.chmod(0o755)
+
+        _run(BASH, payload, cwd=terminal)
+
+        assert oct(terminal.stat().st_mode & 0o777) == oct(0o755)
+
     def test_it_extracts_into_the_folder_named(self, payload, terminal):
         _run(BASH, payload, "guide-data", cwd=terminal)
 
