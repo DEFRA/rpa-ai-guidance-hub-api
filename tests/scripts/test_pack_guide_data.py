@@ -223,6 +223,17 @@ class TestGuides:
 
         assert oct(terminal.stat().st_mode & 0o777) == oct(mode)
 
+    def test_with_guides_it_leaves_a_guides_folder_already_there_as_it_was(
+        self, repository, guides, terminal
+    ):
+        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
+        (terminal / "guides").mkdir()
+        (terminal / "guides").chmod(0o700)
+
+        _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
+
+        assert oct((terminal / "guides").stat().st_mode & 0o777) == oct(0o700)
+
     def test_without_guides_it_carries_none(self, payload, terminal):
         _run(BASH, payload, cwd=terminal)
 

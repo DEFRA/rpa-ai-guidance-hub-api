@@ -39,10 +39,14 @@ for name in "${carried[@]}"; do
 done
 
 holds=${carried[*]}
+# Only what it carries, by name, and no folder: a folder in the archive would give
+# the one it is unpacked into, or a guides/ already there, the mode of this one.
+packed=("${carried[@]}")
 if [[ -n $guides ]]; then
   [[ -f $guides/manifest.json ]] || fail "$guides has no manifest.json. Nothing was built."
   mkdir "$staging/guides"
   cp -p "$guides/manifest.json" "$staging/guides/"
+  packed+=(guides/manifest.json)
   names=$(jq -r '.guides | if type == "array" then .[].file else error end' \
     "$guides/manifest.json" 2>/dev/null) ||
     fail "$guides/manifest.json has no list of guides. Nothing was built."
@@ -52,15 +56,12 @@ if [[ -n $guides ]]; then
     [[ $name != */* ]] || fail "$name is in a folder of its own: put each document in $guides itself. Nothing was built."
     [[ -f $guides/$name ]] || fail "$guides has no $name, which its manifest names. Nothing was built."
     cp -p "$guides/$name" "$staging/guides/"
+    packed+=("guides/$name")
     documents=$((documents + 1))
   done <<<"$names"
   holds="$holds, and guides/ with its manifest and $documents documents"
 fi
 
-# Only what it carries, by name: archiving `.` would give the folder it is unpacked
-# into the mode of this one.
-packed=("${carried[@]}")
-[[ -z $guides ]] || packed+=(guides)
 encoded=$(tar -C "$staging" -czf - "${packed[@]}" | base64 -w 76)
 checksum=$(printf '%s\n' "$encoded" | sha256sum | cut -d ' ' -f 1)
 commit=$(git -C "$here" describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
