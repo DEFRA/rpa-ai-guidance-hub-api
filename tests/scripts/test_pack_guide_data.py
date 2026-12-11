@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
-CARRIED = ("add_guides.sh", "add_guides.js", "remove_guide.sh", "remove_guide.js")
+CARRIED = ("add_guides.sh", "known_guides.js", "remove_guide.sh", "remove_guide.js")
 RUN = ["Run: ./add_guides.sh", "Run: ./remove_guide.sh"]
 BASH = str(shutil.which("bash"))
 

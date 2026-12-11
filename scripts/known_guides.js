@@ -1,7 +1,7 @@
 // Which of the canonical SharePoint links in `links` the hub already has a guide
 // for, and which guide, in mongosh. Set `links` first, in the same `--eval`:
 //
-//   mongosh --quiet --eval "const links = [\"<canonical link>\"]; $(cat add_guides.js)"
+//   mongosh --quiet --eval "const links = [\"<canonical link>\"]; $(cat known_guides.js)"
 //
 // A guide is known by the source link of any of its versions, as the hub knows it.
 // A version whose guide is not recorded names nothing. Prints one line of JSON: each

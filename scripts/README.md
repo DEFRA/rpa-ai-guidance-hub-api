@@ -27,7 +27,7 @@ rpa-ai-guidance hub backend.
   asks for the environment's name before it loads. Each document goes through
   cdp-uploader and the hub's staging, as an upload from the hub's screens does, and
   is done once search has it. When search does not have a guide the hub has
-  already, it has the hub send its guides to search again. It runs `add_guides.js`
+  already, it has the hub send its guides to search again. It runs `known_guides.js`
   with `mongosh` to find the guides the hub has.
 - `remove_guide.sh` - in the CDP Terminal, remove a guide and everything that refers
   to it (search entries, files, records, and users' pins, case bookmarks and recently

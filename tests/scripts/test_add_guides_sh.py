@@ -1,7 +1,7 @@
 """Loading guides from a manifest with `scripts/add_guides.sh`, as a developer does in
 the CDP Terminal. `curl` is a stand-in that answers as cdp-uploader, the hub's API and
 search do, and `mongosh` one that answers which links the hub has, and the guide each
-came from; both record how they were called. `add_guides.js` has tests of its own.
+came from; both record how they were called. `known_guides.js` has tests of its own.
 
 All fixture text is invented.
 """

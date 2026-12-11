@@ -1,5 +1,5 @@
 """Finding which SharePoint links the hub already has a guide for, and which guide,
-with `scripts/add_guides.js`, run by `mongosh` in the test MongoDB's own container.
+with `scripts/known_guides.js`, run by `mongosh` in the test MongoDB's own container.
 
 All fixture text is invented.
 """
@@ -16,7 +16,7 @@ import pytest
 
 from app.guidance import ids, models, records, source_links
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "add_guides.js"
+SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "known_guides.js"
 SAVED = dt.datetime(2026, 12, 7, 9, 0, tzinfo=dt.UTC)
 
 

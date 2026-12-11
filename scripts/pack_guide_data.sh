@@ -14,7 +14,7 @@
 # sha256sum. The payload is text.
 set -euo pipefail
 
-carried=(add_guides.sh add_guides.js remove_guide.sh remove_guide.js)
+carried=(add_guides.sh known_guides.js remove_guide.sh remove_guide.js)
 
 fail() {
   echo "$1" >&2

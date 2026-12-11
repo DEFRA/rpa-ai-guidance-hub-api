@@ -10,7 +10,7 @@
 # skip and send, and asks you to type the environment's name first. `--dry-run` only
 # says so. `--only` takes just that guide, by its number in the manifest. Each guide
 # loaded is done once search has it. A run that stops part way can be run again. It
-# needs mongosh, curl, aws, jq and sha256sum, and add_guides.js beside it.
+# needs mongosh, curl, aws, jq and sha256sum, and known_guides.js beside it.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -211,7 +211,7 @@ fi
 # link with the ID of its guide.
 links=$(printf '%s\n' "${canonical[@]}" | jq -Rnc '[inputs | select(. != "")]')
 known=$(mongosh --quiet --eval "load(\"$HOME/.mongoshrc.js\"); const links = $links;
-$(cat "$here/add_guides.js")" </dev/null | tail -n 1)
+$(cat "$here/known_guides.js")" </dev/null | tail -n 1)
 
 to_load=()
 skipped=0
