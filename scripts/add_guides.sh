@@ -154,6 +154,7 @@ jq -e '.guides | type == "array"' "$manifest" >/dev/null 2>&1 ||
 # Each guide's details, with the manifest's defaults under them: one JSON per line.
 guides=$(jq -c '(.defaults // {}) as $defaults | .guides[] | $defaults + .' "$manifest")
 count=$(jq '.guides | length' "$manifest")
+((count > 0)) || fail "The manifest lists no guides. Nothing was loaded."
 if [[ -n $only ]] && ((only > count)); then
   fail "The manifest has $count guides, so there is no guide $only. Nothing was loaded."
 fi

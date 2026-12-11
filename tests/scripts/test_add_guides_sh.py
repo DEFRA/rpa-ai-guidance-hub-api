@@ -369,6 +369,15 @@ class TestTheManifestIsCheckedFirst:
 
         assert f"There is no manifest.json in {terminal.guides}." in refused.stderr
 
+    def test_a_manifest_that_lists_no_guides_says_so(self, terminal):
+        terminal.manifest["guides"] = []
+        terminal.write_manifest()
+
+        refused = self._refused(terminal)
+
+        assert "The manifest lists no guides." in refused.stderr
+        assert "Guide 1" not in refused.stderr
+
 
 class TestOutsideTheTerminal:
     def test_with_no_mongo_uri_it_says_where_to_run_it(self, terminal):
