@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build the guide data payload: one self-extracting shell script holding the scripts a
-# developer runs in the CDP Terminal, to carry there through its Files tab.
+# developer runs in the CDP Terminal, and the guides to load there, to carry there
+# through its Files tab.
 #
-#   scripts/pack_guide_data.sh [--guides <folder>] [output]
+#   scripts/pack_guide_data.sh <guides folder> [output]
 #
-# The output is dist/unpack_guide_data.sh when none is given. With `--guides`, it
-# also holds the folder's manifest.json and the documents it names, in `guides/`,
-# for add_guides.sh.
+# It holds the folder's manifest.json and the documents it names, in `guides/`, for
+# add_guides.sh. The output is dist/unpack_guide_data.sh when none is given.
 #
 # In the Terminal, `bash unpack_guide_data.sh [folder]` checks the payload's
 # checksum, then extracts the scripts into the folder (the current one when none is
@@ -21,14 +21,11 @@ fail() {
   exit 1
 }
 
-guides=
-if [[ ${1:-} == --guides ]]; then
-  [[ -n ${2:-} ]] || fail "Usage: pack_guide_data.sh [--guides <folder>] [output]"
-  guides=$2
-  shift 2
-fi
+(($# == 1 || $# == 2)) ||
+  fail "Usage: pack_guide_data.sh <guides folder> [output]. Give the folder that holds the guides and their manifest.json."
+guides=$1
 here=$(cd "$(dirname "$0")" && pwd)
-output=${1:-$(cd "$here/.." && pwd)/dist/unpack_guide_data.sh}
+output=${2:-$(cd "$here/.." && pwd)/dist/unpack_guide_data.sh}
 
 staging=$(mktemp -d)
 built=$(mktemp)
@@ -42,25 +39,23 @@ holds=${carried[*]}
 # Only what it carries, by name, and no folder: a folder in the archive would give
 # the one it is unpacked into, or a guides/ already there, the mode of this one.
 packed=("${carried[@]}")
-if [[ -n $guides ]]; then
-  [[ -f $guides/manifest.json ]] || fail "$guides has no manifest.json. Nothing was built."
-  mkdir "$staging/guides"
-  cp -p "$guides/manifest.json" "$staging/guides/"
-  packed+=(guides/manifest.json)
-  names=$(jq -r '.guides | if type == "array" then .[].file else error end' \
-    "$guides/manifest.json" 2>/dev/null) ||
-    fail "$guides/manifest.json has no list of guides. Nothing was built."
-  documents=0
-  while IFS= read -r name; do
-    [[ -n $name ]] || continue
-    [[ $name != */* ]] || fail "$name is in a folder of its own: put each document in $guides itself. Nothing was built."
-    [[ -f $guides/$name ]] || fail "$guides has no $name, which its manifest names. Nothing was built."
-    cp -p "$guides/$name" "$staging/guides/"
-    packed+=("guides/$name")
-    documents=$((documents + 1))
-  done <<<"$names"
-  holds="$holds, and guides/ with its manifest and $documents documents"
-fi
+[[ -f $guides/manifest.json ]] || fail "$guides has no manifest.json. Nothing was built."
+mkdir "$staging/guides"
+cp -p "$guides/manifest.json" "$staging/guides/"
+packed+=(guides/manifest.json)
+names=$(jq -r '.guides | if type == "array" then .[].file else error end' \
+  "$guides/manifest.json" 2>/dev/null) ||
+  fail "$guides/manifest.json has no list of guides. Nothing was built."
+documents=0
+while IFS= read -r name; do
+  [[ -n $name ]] || continue
+  [[ $name != */* ]] || fail "$name is in a folder of its own: put each document in $guides itself. Nothing was built."
+  [[ -f $guides/$name ]] || fail "$guides has no $name, which its manifest names. Nothing was built."
+  cp -p "$guides/$name" "$staging/guides/"
+  packed+=("guides/$name")
+  documents=$((documents + 1))
+done <<<"$names"
+holds="$holds, and guides/ with its manifest and $documents documents"
 
 encoded=$(tar -C "$staging" -czf - "${packed[@]}" | base64 -w 76)
 checksum=$(printf '%s\n' "$encoded" | sha256sum | cut -d ' ' -f 1)

@@ -1,6 +1,6 @@
 """Building the guide data payload with `scripts/pack_guide_data.sh`: one self-extracting
-shell script holding the scripts a developer runs in the CDP Terminal, carried there
-through its Files tab."""
+shell script holding the scripts a developer runs in the CDP Terminal and the guides
+to load there, carried there through its Files tab."""
 
 from __future__ import annotations
 
@@ -39,8 +39,20 @@ def repository(tmp_path) -> pathlib.Path:
 
 
 @pytest.fixture
-def payload(repository) -> pathlib.Path:
-    built = _run(BASH, "scripts/pack_guide_data.sh", cwd=repository)
+def guides(tmp_path) -> pathlib.Path:
+    """A folder of guides as a developer gathers them: their documents, the
+    manifest, and a file Windows left beside a document."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "Claims Guide.docx").write_bytes(b"The text of the claims guide")
+    (folder / "Claims Guide.docx:sec.endpointdlp").write_bytes(b"Not a document")
+    (folder / "manifest.json").write_text('{"guides": [{"file": "Claims Guide.docx"}]}')
+    return folder
+
+
+@pytest.fixture
+def payload(repository, guides) -> pathlib.Path:
+    built = _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
     assert (built.returncode, built.stderr) == (0, "")
     return repository / "dist" / "unpack_guide_data.sh"
 
@@ -57,8 +69,18 @@ def _contents(folder: pathlib.Path) -> dict[str, bytes]:
 
 
 class TestBuild:
-    def test_with_nothing_given_it_builds_dist_guide_data_and_says_so(self, repository):
+    def test_with_no_guides_folder_it_builds_nothing_and_says_what_to_give(
+        self, repository
+    ):
         built = _run(BASH, "scripts/pack_guide_data.sh", cwd=repository)
+
+        assert (built.returncode, (repository / "dist").exists()) == (1, False)
+        assert "Give the folder that holds the guides" in built.stderr
+
+    def test_with_only_the_guides_folder_it_builds_dist_guide_data_and_says_so(
+        self, repository, guides
+    ):
+        built = _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
 
         assert (
             built.stdout,
@@ -68,10 +90,10 @@ class TestBuild:
             True,
         )
 
-    def test_it_builds_where_it_is_told(self, repository, tmp_path):
+    def test_it_builds_where_it_is_told(self, repository, guides, tmp_path):
         output = tmp_path / "elsewhere.sh"
 
-        _run(BASH, "scripts/pack_guide_data.sh", output, cwd=repository)
+        _run(BASH, "scripts/pack_guide_data.sh", guides, output, cwd=repository)
 
         assert output.is_file()
 
@@ -86,7 +108,7 @@ class TestExtract:
         extracted = _run(BASH, payload, cwd=terminal)
 
         assert extracted.returncode == 0, extracted.stderr
-        assert _contents(terminal) == {
+        assert {name: (terminal / name).read_bytes() for name in CARRIED} == {
             name: (SCRIPTS / name).read_bytes() for name in CARRIED
         }
 
@@ -103,7 +125,9 @@ class TestExtract:
     def test_it_extracts_into_the_folder_named(self, payload, terminal):
         _run(BASH, payload, "guide-data", cwd=terminal)
 
-        assert sorted(_contents(terminal / "guide-data")) == sorted(CARRIED)
+        assert sorted(path.name for path in (terminal / "guide-data").iterdir()) == (
+            sorted([*CARRIED, "guides"])
+        )
 
     def test_it_says_how_to_run_the_script_and_the_script_runs(self, payload, terminal):
         extracted = _run(BASH, payload, cwd=terminal)
@@ -144,23 +168,11 @@ class TestExtract:
         assert extracted.stdout.splitlines()[0] == built
 
 
-@pytest.fixture
-def guides(tmp_path) -> pathlib.Path:
-    """A folder of guides as a developer gathers them: their documents, the
-    manifest, and a file Windows left beside a document."""
-    folder = tmp_path / "input"
-    folder.mkdir()
-    (folder / "Claims Guide.docx").write_bytes(b"The text of the claims guide")
-    (folder / "Claims Guide.docx:sec.endpointdlp").write_bytes(b"Not a document")
-    (folder / "manifest.json").write_text('{"guides": [{"file": "Claims Guide.docx"}]}')
-    return folder
-
-
 class TestGuides:
     def test_it_carries_the_manifest_and_the_documents_it_names(
         self, repository, guides, terminal
     ):
-        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
+        _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
 
         _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
 
@@ -174,9 +186,7 @@ class TestGuides:
     ):
         (guides / "Claims Guide.docx").unlink()
 
-        built = _run(
-            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
-        )
+        built = _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
 
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert f"{guides} has no Claims Guide.docx" in built.stderr
@@ -189,9 +199,7 @@ class TestGuides:
     ):
         (guides / "manifest.json").write_text(manifest)
 
-        built = _run(
-            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
-        )
+        built = _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
 
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert f"{guides}/manifest.json has no list of guides" in built.stderr
@@ -205,36 +213,18 @@ class TestGuides:
             '{"guides": [{"file": "claims/Guide.docx"}]}'
         )
 
-        built = _run(
-            BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository
-        )
+        built = _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
 
         assert (built.returncode, (repository / "dist").exists()) == (1, False)
         assert "claims/Guide.docx is in a folder of its own" in built.stderr
 
-    @pytest.mark.parametrize("mode", [0o755, 0o700], ids=["open", "private"])
-    def test_with_guides_it_leaves_the_folder_it_extracts_into_as_it_was(
-        self, repository, guides, terminal, mode
-    ):
-        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
-        terminal.chmod(mode)
-
-        _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
-
-        assert oct(terminal.stat().st_mode & 0o777) == oct(mode)
-
-    def test_with_guides_it_leaves_a_guides_folder_already_there_as_it_was(
+    def test_it_leaves_a_guides_folder_already_there_as_it_was(
         self, repository, guides, terminal
     ):
-        _run(BASH, "scripts/pack_guide_data.sh", "--guides", guides, cwd=repository)
+        _run(BASH, "scripts/pack_guide_data.sh", guides, cwd=repository)
         (terminal / "guides").mkdir()
         (terminal / "guides").chmod(0o700)
 
         _run(BASH, repository / "dist" / "unpack_guide_data.sh", cwd=terminal)
 
         assert oct((terminal / "guides").stat().st_mode & 0o777) == oct(0o700)
-
-    def test_without_guides_it_carries_none(self, payload, terminal):
-        _run(BASH, payload, cwd=terminal)
-
-        assert not (terminal / "guides").exists()

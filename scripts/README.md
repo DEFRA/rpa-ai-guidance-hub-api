@@ -15,11 +15,12 @@ rpa-ai-guidance hub backend.
   (`uv run task openapi-check`, part of `uv run task test`).
 - `check_raises.py` - fail if a `pytest.raises` block makes more than one call,
   so that only the call under test can raise (run by `uv run task lint`).
-- `pack_guide_data.sh` - build `dist/unpack_guide_data.sh`: one self-extracting shell
-  script holding the scripts run in the CDP Terminal, to upload through the
-  Terminal's Files tab. With `--guides <folder>`, it also holds the folder's
-  `manifest.json` and the documents it names. There, `bash unpack_guide_data.sh`
-  checks it, extracts it into the current folder, and says how to run each script.
+- `pack_guide_data.sh` - build `dist/unpack_guide_data.sh`:
+  `scripts/pack_guide_data.sh <guides folder> [output]`. It is one self-extracting
+  shell script holding the scripts run in the CDP Terminal, and the folder's
+  `manifest.json` and the documents it names, to upload through the Terminal's Files
+  tab. There, `bash unpack_guide_data.sh` checks it, extracts it into the current
+  folder, and says how to run each script.
 - `add_guides.sh` - in the CDP Terminal, load the guides a manifest names:
   `./add_guides.sh [--dry-run] [--only <number>] [folder]`. It checks the whole
   manifest first, skips each guide the hub has already by its SharePoint link, and
