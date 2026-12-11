@@ -21,6 +21,17 @@ class TestKnownCallers:
         assert caller is not None
         assert caller.name == callers.KnownCallers.GUIDANCE_HUB_UI.value
 
+    def test_the_apis_own_role_is_known_for_scripts_in_its_cdp_terminal(self, mocker):
+        mock_config = MagicMock(aws_account="111122223333")
+        mocker.patch("app.config.get_config", return_value=mock_config)
+
+        caller = callers.get_caller_by_arn(
+            "arn:aws:iam::111122223333:role/rpa-ai-guidance-hub-api"
+        )
+
+        assert caller is not None
+        assert caller.name == "rpa-ai-guidance-hub-api"
+
 
 class TestLookupByName:
     def test_lookup_existing_caller(self):
