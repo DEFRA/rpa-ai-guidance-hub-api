@@ -369,6 +369,13 @@ class TestTheManifestIsCheckedFirst:
 
         assert f"There is no manifest.json in {terminal.guides}." in refused.stderr
 
+    def test_with_no_such_folder_it_names_the_folder_given(self, terminal):
+        terminal.guides = terminal.guides.parent / "missing"
+
+        refused = self._refused(terminal)
+
+        assert f"There is no folder {terminal.guides}." in refused.stderr
+
     def test_a_manifest_that_lists_no_guides_says_so(self, terminal):
         terminal.manifest["guides"] = []
         terminal.write_manifest()

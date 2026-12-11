@@ -41,7 +41,8 @@ while (($# > 0)); do
   esac
   shift
 done
-folder=$(cd "$folder" 2>/dev/null && pwd) || fail "There is no folder $folder."
+[[ -d $folder ]] || fail "There is no folder $folder. Nothing was loaded."
+folder=$(cd "$folder" && pwd)
 
 # The environment from a host such as `name.dev.protected.cdp`, if it is one.
 environment_of() {
