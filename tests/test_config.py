@@ -189,31 +189,24 @@ class TestAppConfig:
         assert cfg.tracing_header == "x-cdp-request-id"
         assert cfg.enable_metrics is False
         assert cfg.feature_sbi_bookmarks is False
-        assert cfg.feature_search_one_guide == config.SearchImplementation.HUB_INTERNAL
-        assert cfg.feature_search_all_titles == config.SearchImplementation.HUB_INTERNAL
         assert cfg.floci_endpoint_url is None
         # Required, so read back from the env default conftest.py seeds, not a
         # field default - source_docs_s3_bucket has none.
         assert cfg.source_docs_s3_bucket == "rpa-ai-guidance-hub-source-docs"
         assert cfg.http_proxy is None
 
-    def test_reads_where_search_in_one_guide_is_done(self):
+    def test_starts_with_the_retired_search_settings_still_set(self, monkeypatch):
+        """Environments set FEATURE_SEARCH_* until their config is tidied."""
+        monkeypatch.setenv("FEATURE_SEARCH_ONE_GUIDE", "search-api")
+        monkeypatch.setenv("FEATURE_SEARCH_ALL_GUIDES", "search-api")
+        monkeypatch.setenv("FEATURE_SEARCH_ALL_TITLES", "search-api")
+
         cfg = config.AppConfig(
             CLAUDE_SONNET_MODEL_CONFIG=f"{VALID_MODEL},{VALID_PROFILE}",
-            FEATURE_SEARCH_ONE_GUIDE="search-api",
             **VALID_REFERENCE_KWARGS,
         )
 
-        assert cfg.feature_search_one_guide == config.SearchImplementation.SEARCH_API
-
-    def test_reads_where_guides_are_found_by_title(self):
-        cfg = config.AppConfig(
-            CLAUDE_SONNET_MODEL_CONFIG=f"{VALID_MODEL},{VALID_PROFILE}",
-            FEATURE_SEARCH_ALL_TITLES="search-api",
-            **VALID_REFERENCE_KWARGS,
-        )
-
-        assert cfg.feature_search_all_titles == config.SearchImplementation.SEARCH_API
+        assert cfg.search_api_base_url == "http://search.test"
 
     def test_works_two_messages_at_once_unless_told(self):
         cfg = config.AppConfig(

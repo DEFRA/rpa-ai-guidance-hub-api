@@ -1,8 +1,7 @@
 """Find guides by title: the interface the rest of the hub calls.
 
-An implementation in the hub, or one that asks the search service, gives it; the
-contract tests (`tests/search/contract/`) say what each must do. A guide's title is
-its latest version's.
+The search service gives it; the contract tests (`tests/search/contract/`) say what
+it must do. A guide's title is its latest version's.
 """
 
 from __future__ import annotations
