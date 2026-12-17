@@ -38,7 +38,6 @@ VERSIONS = "document_versions"
 _UPLOAD_ID = "source.uploadId"
 
 _METADATA = "metadata"
-_TITLE = "title"
 # The canonical link of the document a version came from, by which links in guides
 # name the guide.
 _SOURCE_LINK = "sourceLink"
@@ -503,21 +502,6 @@ async def guides_known_by(
         ):
             known[version.source_link.canonical_link] = guide
     return known
-
-
-@mongo_timeouts.mongo(mongo_timeouts.HEAVY)
-async def latest_titles(
-    database: pymongo.asynchronous.database.AsyncDatabase,
-) -> dict[ids.DocumentId, str]:
-    """The title of every document's newest version, where it has one, in a single
-    query."""
-    pipeline: list[dict[str, Any]] = [
-        {_SORT: dict(_NEWEST)},
-        {_GROUP: {"_id": f"${DOCUMENT_ID}", _TITLE: {_FIRST: f"${_TITLE}"}}},
-        {_MATCH: {_TITLE: {"$type": "string"}}},
-    ]
-    cursor = await database[VERSIONS].aggregate(pipeline)
-    return {group["_id"]: group[_TITLE] async for group in cursor}
 
 
 @mongo_timeouts.mongo(mongo_timeouts.HEAVY)

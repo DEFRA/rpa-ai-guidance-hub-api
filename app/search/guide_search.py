@@ -1,7 +1,7 @@
 """Search in one guide: the interface the rest of the hub calls.
 
-An implementation in the hub, or one that asks the search service, gives it; the
-contract tests (`tests/search/contract/`) say what each must do. A match is placed in
+The search service gives it; the contract tests (`tests/search/contract/`) say what
+it must do. A match is placed in
 its section's text as a reader sees it (`reading.sections_of`), so that the guide's
 page can find it among the words it shows.
 """

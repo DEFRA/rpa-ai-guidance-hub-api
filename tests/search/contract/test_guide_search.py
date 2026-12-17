@@ -1,11 +1,10 @@
-"""What any implementation of search in one guide must do: the hub's contract with it.
+"""What the search service's search in one guide must do: the hub's contract with it.
 
-Each test runs once for each implementation the hub can switch to. The words are
-matched as a keyword search, to start with; a different search can change these
-tests. What they must keep is what the guide page needs: each match placed in its
-section's text as a reader sees it (`reading.sections_of`), with the words it covers.
-
-Against the search service, see `search_service_under_test`.
+The tests run only when a search service is given (see `search_service_under_test`),
+and are skipped otherwise. The words are matched as a keyword search, to start with;
+a different search can change these tests. What they must keep is what the guide page
+needs: each match placed in its section's text as a reader sees it
+(`reading.sections_of`), with the words it covers.
 
 All fixture text is invented.
 """
@@ -18,7 +17,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 import pytest
 
 from app.guidance import ids
-from app.search import guide_search, in_hub, search_service
+from app.search import guide_search, search_service
 from tests.search.contract import search_service_under_test as under_test
 
 if TYPE_CHECKING:
@@ -43,30 +42,6 @@ class _Searching(Protocol):
     async def deleted(self) -> None:
         """Deletes the guides it stored."""
         ...
-
-
-@dataclasses.dataclass
-class _InTheHub:
-    expected_failures: ClassVar[dict[str, str]] = {}
-
-    guides: dict[ids.DocumentId, in_hub.Guide] = dataclasses.field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        self.search = in_hub.InHubGuideSearch(self._read)
-
-    async def stored(self, markdown: str) -> ids.DocumentId:
-        guide_id = ids.new_document_id()
-        self.guides[guide_id] = in_hub.Guide(ids.new_version_id(), markdown)
-        return guide_id
-
-    def version_of(self, guide_id: ids.DocumentId) -> ids.VersionId:
-        return self.guides[guide_id].version_id
-
-    async def _read(self, guide_id: ids.DocumentId) -> in_hub.Guide | None:
-        return self.guides.get(guide_id)
-
-    async def deleted(self) -> None:
-        self.guides.clear()
 
 
 @dataclasses.dataclass
@@ -101,7 +76,6 @@ class _InTheSearchService:
 
 @pytest.fixture(
     params=[
-        pytest.param(_InTheHub, id="in the hub"),
         under_test.param(_InTheSearchService),
     ]
 )

@@ -283,10 +283,9 @@ those tests fail rather than skip. Everything else runs offline.
 
 #### Search contract tests
 
-`tests/search/contract/` says what each implementation of a search must do, and runs each test once
-for each implementation. Nothing starts the search service for them: they run against it only when
-`SEARCH_SERVICE_FOR_CONTRACT_TESTS` gives the address of one that is running, and skip it
-otherwise. In the local stack (`rpa-ai-guidance-hub-dev`) it is at `http://localhost:8086`:
+`tests/search/contract/` says what the search service's searches must do. Nothing starts the search
+service for them: they run only when `SEARCH_SERVICE_FOR_CONTRACT_TESTS` gives the address of one
+that is running, and skip otherwise. In the local stack (`rpa-ai-guidance-hub-dev`) it is at `http://localhost:8086`:
 
 ```bash
 SEARCH_SERVICE_FOR_CONTRACT_TESTS=http://localhost:8086 uv run pytest tests/search/contract

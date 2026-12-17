@@ -1,10 +1,9 @@
-"""What any implementation of finding guides by title must do: the hub's contract with it.
+"""What the search service's finding guides by title must do: the hub's contract with
+it.
 
-Each test runs once for each implementation the hub can switch to. A guide is found by
-a title like its own: with a typo, half a word, its words in another order, only some
-of them, or more. The guide meant comes first.
-
-Against the search service, see `search_service_under_test`.
+The tests run only when a search service is given (see `search_service_under_test`),
+and are skipped otherwise. A guide is found by a title like its own: with a typo, half
+a word, its words in another order, only some of them, or more. The guide meant comes first.
 
 All fixture text is invented.
 """
@@ -17,7 +16,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 import pytest
 
 from app.guidance import ids
-from app.search import in_hub, search_service, title_search
+from app.search import search_service, title_search
 from tests.search.contract import search_service_under_test as under_test
 
 if TYPE_CHECKING:
@@ -65,29 +64,6 @@ class _Finding(Protocol):
 
 
 @dataclasses.dataclass
-class _InTheHub:
-    expected_failures: ClassVar[dict[str, str]] = {}
-
-    guides: list[GuideTitle] = dataclasses.field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.search = in_hub.InHubTitleSearch(self._read)
-
-    async def stored(self, titles: tuple[str, ...]) -> dict[str, ids.DocumentId]:
-        kept = {title: ids.new_document_id() for title in titles}
-        self.guides.extend(
-            GuideTitle(guide_id, title) for title, guide_id in kept.items()
-        )
-        return kept
-
-    async def _read(self) -> list[GuideTitle]:
-        return self.guides
-
-    async def deleted(self) -> None:
-        self.guides.clear()
-
-
-@dataclasses.dataclass
 class _InTheSearchService:
     """Publishes the guides to the search service, and waits until it can search them."""
 
@@ -119,7 +95,6 @@ class _InTheSearchService:
 
 @pytest.fixture(
     params=[
-        pytest.param(_InTheHub, id="in the hub"),
         under_test.param(_InTheSearchService),
     ]
 )

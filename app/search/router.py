@@ -1,27 +1,16 @@
-"""Search in one guide, and finding guides by title, over HTTP. This API chooses where
-each is done: `FEATURE_SEARCH_ONE_GUIDE` and `FEATURE_SEARCH_ALL_TITLES`."""
+"""Search in one guide, and finding guides by title, over HTTP: each asks the search
+service."""
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import Annotated
 
 import fastapi
 
 from app import config
-from app.common import mongo, s3
 from app.guidance import ids
-from app.search import (
-    guide_search,
-    in_hub,
-    schemas,
-    search_service,
-    stored_guides,
-    title_search,
-)
-
-if TYPE_CHECKING:
-    import pymongo.asynchronous.database
+from app.search import guide_search, schemas, search_service, title_search
 
 logger = logging.getLogger(__name__)
 
@@ -29,20 +18,9 @@ router = fastapi.APIRouter(prefix="/guides", tags=["search"])
 # Not under /guides, where GET /guides/{document_id} would take "titles" for an id.
 titles_router: fastapi.APIRouter = fastapi.APIRouter(prefix="/search", tags=["search"])
 
-Database = Annotated[
-    "pymongo.asynchronous.database.AsyncDatabase", fastapi.Depends(mongo.get_db)
-]
-S3Client = Annotated[Any, fastapi.Depends(s3.get_s3_client)]
 
-_SEARCH_API: config.SearchImplementation = config.SearchImplementation.SEARCH_API
-
-
-def get_guide_search(
-    database: Database, s3_client: S3Client
-) -> guide_search.GuideSearch:
-    """The search in one guide that the environment chooses."""
-    if config.get_config().feature_search_one_guide is not _SEARCH_API:
-        return in_hub.InHubGuideSearch(stored_guides.reader(database, s3_client))
+def get_guide_search() -> guide_search.GuideSearch:
+    """Search in one guide, by the search service."""
     return search_service.SearchServiceGuideSearch(
         config.get_config().search_api_base_url
     )
@@ -61,11 +39,6 @@ async def search_one_guide(
     them."""
     try:
         found = await search.in_guide(document_id, q)
-    except stored_guides.ContentMissingError as missing:
-        # Not a 404, which would say the guide does not exist when it does.
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_502_BAD_GATEWAY, detail=str(missing)
-        ) from missing
     except search_service.SearchServiceError as failed:
         raise _search_service_unavailable(failed) from failed
     if found is None:
@@ -76,10 +49,8 @@ async def search_one_guide(
     return schemas.GuideMatches.from_model(found)
 
 
-def get_title_search(database: Database) -> title_search.TitleSearch:
-    """Finding guides by title, where the environment chooses."""
-    if config.get_config().feature_search_all_titles is not _SEARCH_API:
-        return in_hub.InHubTitleSearch(stored_guides.titles_reader(database))
+def get_title_search() -> title_search.TitleSearch:
+    """Finding guides by title, by the search service."""
     return search_service.SearchServiceTitleSearch(
         config.get_config().search_api_base_url
     )
