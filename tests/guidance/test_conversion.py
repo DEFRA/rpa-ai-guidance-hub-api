@@ -531,6 +531,17 @@ class TestConvertingAnUploadIntoANewVersion:
         stored = await database[records.VERSIONS].find_one({"_id": changed.version_id})
         assert stored["metadata"] == _CHANGED_DETAILS
 
+    async def test_makes_the_guide_now_what_it_is(self, handler, next_job, database):
+        changed = _with_details(next_job, _CHANGED_DETAILS)
+
+        await handler(changed.model_dump_json(by_alias=True), last_delivery=False)
+
+        stored = await database[records.DOCUMENTS].find_one(
+            {"_id": changed.document_id}
+        )
+        assert stored[models.CURRENT][models.CURRENT_VERSION_ID] == changed.version_id
+        assert stored[models.CURRENT]["metadata"] == _CHANGED_DETAILS
+
     async def test_is_left_to_be_delivered_again_when_what_it_replaces_is_not_there(
         self, handler, next_job
     ):

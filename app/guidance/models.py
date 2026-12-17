@@ -43,11 +43,47 @@ def details_as_now(details: dict[str, Any]) -> dict[str, Any]:
     """Details as they are read now, whenever they were stored: a guide stored as
     "Not scheme-specific" has no scheme, and one stored without a scheme year is
     of the first."""
+    return {"schemeYear": FIRST_SCHEME_YEAR, **_with_schemes_as_now(details)}
+
+
+def _with_schemes_as_now(details: dict[str, Any]) -> dict[str, Any]:
+    """`details` with "Not scheme-specific" left out of its schemes."""
     schemes = details.get("schemes")
     if isinstance(schemes, list) and NOT_SCHEME_SPECIFIC in schemes:
         kept = [scheme for scheme in schemes if scheme != NOT_SCHEME_SPECIFIC]
         details = {**details, "schemes": kept}
-    return {"schemeYear": FIRST_SCHEME_YEAR, **details}
+    return details
+
+
+# Where a document's record keeps what the guide is now, so that a list can filter
+# and sort guides through indexes rather than work it out from their versions: its
+# latest version's details, when it last changed, and which version that was.
+CURRENT = "current"
+UPDATED_AT = "updatedAt"
+CURRENT_VERSION_ID = "versionId"
+
+
+def current(document: Document, latest: Version | None) -> dict[str, Any]:
+    """What `document` is now, as its record keeps it under `CURRENT`, given its
+    latest version, if it has one.
+
+    Its details are the latest version's, or the document's own where that version
+    kept none (one saved before versions kept their own), with their schemes read as
+    now. It last changed when that version was made, or, with none, when it was
+    recorded.
+    """
+    details = (
+        document.metadata
+        if latest is None or latest.metadata is None
+        else latest.metadata
+    )
+    return {
+        **(
+            {} if details is None else {"metadata": _with_schemes_as_now(dict(details))}
+        ),
+        UPDATED_AT: document.created_at if latest is None else latest.created_at,
+        CURRENT_VERSION_ID: None if latest is None else latest.id,
+    }
 
 
 def search_details(document: Document, version: Version) -> dict[str, Any]:

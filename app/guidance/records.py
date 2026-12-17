@@ -14,6 +14,10 @@ record already there is from an earlier attempt at the same save, and is the ans
 A version's title is the one the maintainer confirmed, which starts as its content's
 own: what the guide was called then. An owner is a detail given on the form; a
 version's creator is the identity that was signed in.
+
+A document's record also keeps what the guide is now (`models.current`): its latest
+version's details and when it last changed, so that a list can filter and sort guides
+through indexes.
 """
 
 from __future__ import annotations
@@ -72,6 +76,7 @@ _FIRST = "$first"
 _LIMIT = "$limit"
 _PROJECT = "$project"
 _LOOKUP = "$lookup"
+_EXISTS = "$exists"
 
 
 async def ensure_indexes(
@@ -89,13 +94,13 @@ async def ensure_indexes(
     await database[VERSIONS].create_index(
         [(DOCUMENT_ID, 1), (models.FOLLOWS, 1)],
         unique=True,
-        partialFilterExpression={models.FOLLOWS: {"$exists": True}},
+        partialFilterExpression={models.FOLLOWS: {_EXISTS: True}},
     )
     for key in models.FILTERABLE_METADATA:
         await database[DOCUMENTS].create_index(f"{_METADATA}.{key}")
     await database[VERSIONS].create_index(
         _CANONICAL_SOURCE_LINK,
-        partialFilterExpression={_CANONICAL_SOURCE_LINK: {"$exists": True}},
+        partialFilterExpression={_CANONICAL_SOURCE_LINK: {_EXISTS: True}},
     )
 
 
@@ -606,11 +611,74 @@ async def create(
     Its id is the prefix the document is stored under, not an id minted here.
 
     Writing it is what commits the document, so it goes last, after its first
-    version. If it is already there, an earlier attempt committed it, or it is the
-    document a later version is added to, and that record is answered as it stands.
+    version, and is written with what it is now (`models.current`), so that no list
+    ever finds it without. If it is already there, an earlier attempt committed it,
+    or it is the document a later version is added to, and that record is answered
+    as it stands: `refresh_current` brings it up to date.
     """
-    stored = await _created(database[DOCUMENTS], document.to_document())
+    record = {
+        **document.to_document(),
+        models.CURRENT: await _current_of(database, document),
+    }
+    stored = await _created(database[DOCUMENTS], record)
     return models.Document.from_document(stored)
+
+
+_CURRENT_UPDATED_AT = f"{models.CURRENT}.{models.UPDATED_AT}"
+
+
+@mongo_timeouts.mongo(mongo_timeouts.FAST)
+async def refresh_current(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    document_id: ids.DocumentId,
+) -> None:
+    """Make what `document_id`'s record keeps of it now its latest version's, unless
+    it keeps a later version's already: a slower save of an earlier version, or a
+    retried one, never takes it back."""
+    found = await database[DOCUMENTS].find_one({"_id": document_id})
+    if found is not None:
+        await _keep_current(database, found)
+
+
+async def refresh_every_current(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+) -> None:
+    """`refresh_current` for every document, called at startup.
+
+    Every one, not only those without what they are now (`models.current`): while a
+    deploy rolls out, servers still running the code before keep saving versions
+    without refreshing it, and recording documents without it. Idempotent; not
+    needed once every environment runs code that reads it.
+    """
+    async for found in database[DOCUMENTS].find():
+        await _keep_current(database, found)
+
+
+async def _keep_current(
+    database: pymongo.asynchronous.database.AsyncDatabase, found: Mapping[str, Any]
+) -> None:
+    """Keep on the record `found` what it is now, unless it keeps something later."""
+    current = await _current_of(database, models.Document.from_document(found))
+    await database[DOCUMENTS].update_one(
+        {
+            "_id": found["_id"],
+            _OR: [
+                {models.CURRENT: {_EXISTS: False}},
+                {_CURRENT_UPDATED_AT: {"$lt": current[models.UPDATED_AT]}},
+            ],
+        },
+        {"$set": {models.CURRENT: current}},
+    )
+
+
+async def _current_of(
+    database: pymongo.asynchronous.database.AsyncDatabase, document: models.Document
+) -> dict[str, Any]:
+    """What `document` is now, from its latest version recorded."""
+    latest = await database[VERSIONS].find_one({DOCUMENT_ID: document.id}, sort=_NEWEST)
+    return models.current(
+        document, None if latest is None else models.Version.from_document(latest)
+    )
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)
