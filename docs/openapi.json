@@ -207,17 +207,24 @@
         "type": "object"
       },
       "DocumentPage": {
-        "description": "One page of documents; `nextCursor` is null on the last. `counts` has, for\neach filter by its name (`scheme`, `system`, `audience`), the values the guides\nhave, each with how many, so a page can offer the filters from this one call.",
+        "description": "One page of documents; `nextCursor` is null on the last. `counts` has, for\neach filter by its name (`scheme`, `system`, `audience`), the values the guides\nhave, each with how many, so a page can offer the filters from this one call. It\nis given with the first page only, and is null on the pages after: it is the same\non every page.",
         "properties": {
           "counts": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/components/schemas/OptionCount"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/OptionCount"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
               },
-              "type": "array"
-            },
-            "title": "Counts",
-            "type": "object"
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
           },
           "items": {
             "items": {

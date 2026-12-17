@@ -49,6 +49,15 @@ _SOURCE_LINK = "sourceLink"
 _CANONICAL_LINK = "canonicalLink"
 _CANONICAL_SOURCE_LINK = f"{_SOURCE_LINK}.{_CANONICAL_LINK}"
 
+# What a document's record keeps of the guide now (`models.current`), which a list
+# filters, counts and sorts by.
+_CURRENT_METADATA = f"{models.CURRENT}.{_METADATA}"
+_CURRENT_UPDATED_AT = f"{models.CURRENT}.{models.UPDATED_AT}"
+
+# The order a list is in, newest first: by when each guide last changed, ties broken
+# by id.
+_LISTED = [(_CURRENT_UPDATED_AT, -1), ("_id", -1)]
+
 # The document a version belongs to: the many end of the one-to-many. Its name is the
 # model's, which owns how a version is stored.
 DOCUMENT_ID = models.DOCUMENT_ID
@@ -98,6 +107,12 @@ async def ensure_indexes(
     )
     for key in models.FILTERABLE_METADATA:
         await database[DOCUMENTS].create_index(f"{_METADATA}.{key}")
+    # A list's order, and the same for each filter, so a page reads only its own.
+    await database[DOCUMENTS].create_index(_LISTED)
+    for key in models.FILTERABLE_METADATA:
+        await database[DOCUMENTS].create_index(
+            [(f"{_CURRENT_METADATA}.{key}", 1), *_LISTED]
+        )
     await database[VERSIONS].create_index(
         _CANONICAL_SOURCE_LINK,
         partialFilterExpression={_CANONICAL_SOURCE_LINK: {_EXISTS: True}},
@@ -176,7 +191,8 @@ async def list_documents(  # noqa: PLR0913 - each is a separate part of the quer
     limit: int,
     newest_first: bool = True,
 ) -> list[models.Document]:
-    """Up to `limit` documents, in order of when each last changed, after `after`.
+    """Up to `limit` documents, in order of when each last changed, after `after`,
+    each with its details as now (`models.current`).
 
     A document last changed when its newest version was made (or, with none, when
     it was recorded). It matches when, for every metadata key, at least one of its
@@ -184,20 +200,30 @@ async def list_documents(  # noqa: PLR0913 - each is a separate part of the quer
     before: the page goes on from where that document stands in the order now, ties
     broken by id, so the cursor stays a document id.
 
+    Read through the list's indexes, so a page reads about as many documents as it
+    holds, however many there are.
+
     Raises:
         UnknownCursorError: if `after` is not a document.
     """
     direction = -1 if newest_first else 1
-    pipeline: list[dict[str, Any]] = [
-        *_as_now(),
+    conditions = [
         *_matching(metadata),
-        *_updated_at(),
         *await _after(database, after, direction),
-        {_SORT: {_UPDATED_AT: direction, "_id": direction}},
-        {_LIMIT: limit},
     ]
-    cursor = await database[DOCUMENTS].aggregate(pipeline)
-    return [models.Document.from_document(document) async for document in cursor]
+    cursor = (
+        database[DOCUMENTS]
+        .find({"$and": conditions} if conditions else {})
+        .sort([(field, direction) for field, _ in _LISTED])
+        .limit(limit)
+    )
+    return [
+        dataclasses.replace(
+            models.Document.from_document(found),
+            metadata=found[models.CURRENT].get(_METADATA),
+        )
+        async for found in cursor
+    ]
 
 
 @mongo_timeouts.mongo(mongo_timeouts.HEAVY)
@@ -209,8 +235,8 @@ async def count_values(
     counting_none: Collection[str] = (),
     only: Sequence[ids.DocumentId] | None = None,
 ) -> dict[str, dict[str | None, int]]:
-    """For each of `keys`, how many documents have each value in their metadata,
-    given the other keys' filters in `metadata` but not its own, so a filter's
+    """For each of `keys`, how many documents have each value in their details as
+    now, given the other keys' filters in `metadata` but not its own, so a filter's
     counts say what choosing another of its values would find. A document with
     several values counts once under each, however often it gives one.
 
@@ -223,22 +249,29 @@ async def count_values(
     some = [] if only is None else [{_MATCH: {"_id": {_IN: list(only)}}}]
     facets = {
         key: [
-            *_matching({k: v for k, v in metadata.items() if k != key}),
+            *_matched({k: v for k, v in metadata.items() if k != key}),
             {
                 "$unwind": {
-                    "path": f"${_METADATA}.{key}",
+                    "path": f"${_CURRENT_METADATA}.{key}",
                     "preserveNullAndEmptyArrays": key in counting_none,
                 }
             },
-            *_countable(f"{_METADATA}.{key}", none_counts=key in counting_none),
+            *_countable(f"{_CURRENT_METADATA}.{key}", none_counts=key in counting_none),
             # Once for each document and value, then how many documents per value.
-            {_GROUP: {"_id": {"document": "$_id", "value": f"${_METADATA}.{key}"}}},
+            {
+                _GROUP: {
+                    "_id": {
+                        "document": "$_id",
+                        "value": f"${_CURRENT_METADATA}.{key}",
+                    }
+                }
+            },
             {_GROUP: {"_id": "$_id.value", "count": {"$sum": 1}}},
         ]
         for key in keys
     }
     cursor = await database[DOCUMENTS].aggregate(
-        [*some, *_as_now(), {"$facet": facets}]
+        [*some, {_PROJECT: {_CURRENT_METADATA: 1}}, {"$facet": facets}]
     )
     (counted,) = [result async for result in cursor]
     return {
@@ -255,38 +288,6 @@ def _countable(field: str, *, none_counts: bool) -> list[dict[str, Any]]:
     """
     types = ["string", "null", "missing"] if none_counts else ["string"]
     return [{_MATCH: {"$expr": {_IN: [{"$type": f"${field}"}, types]}}}]
-
-
-_SCHEMES = f"{_METADATA}.schemes"
-
-
-def _as_now() -> list[dict[str, Any]]:
-    """The stages reading each document's details as now: its latest version's, read
-    as `models.details_as_now` reads them (a guide stored as "Not scheme-specific"
-    has no scheme).
-
-    The match after them works on what they work out, so it cannot use the
-    metadata indexes.
-    """
-    return [
-        *_latest_details(),
-        {
-            "$set": {
-                _SCHEMES: {
-                    "$cond": [
-                        {"$isArray": f"${_SCHEMES}"},
-                        {
-                            "$filter": {
-                                "input": f"${_SCHEMES}",
-                                "cond": {"$ne": ["$$this", models.NOT_SCHEME_SPECIFIC]},
-                            }
-                        },
-                        f"${_SCHEMES}",
-                    ]
-                }
-            }
-        },
-    ]
 
 
 # Where `_latest_details` puts each document's latest version while it reads it.
@@ -322,54 +323,29 @@ def _latest_details() -> list[dict[str, Any]]:
 
 
 def _matching(metadata: Mapping[str, Sequence[str | None]]) -> list[dict[str, Any]]:
-    """The stage keeping only documents whose metadata match: none for no filter.
+    """The conditions keeping only documents whose details as now match: none for no
+    filter.
 
     A key matches when the document has any of its values; None among them is a
     document with none of the key's values at all, an empty list or none given.
     """
-    if not metadata:
-        return []
-    return [
-        {_MATCH: {"$and": [_any_of(key, values) for key, values in metadata.items()]}}
-    ]
+    return [_any_of(key, values) for key, values in metadata.items()]
+
+
+def _matched(metadata: Mapping[str, Sequence[str | None]]) -> list[dict[str, Any]]:
+    """The stage keeping only documents whose details as now match: none for no
+    filter."""
+    conditions = _matching(metadata)
+    return [{_MATCH: {"$and": conditions}}] if conditions else []
 
 
 def _any_of(key: str, values: Sequence[str | None]) -> dict[str, Any]:
     """The condition that the document has any of `values` for `key`."""
-    field = f"{_METADATA}.{key}"
+    field = f"{_CURRENT_METADATA}.{key}"
     named = [value for value in values if value is not None]
     if None not in values:
         return {field: {_IN: named}}
     return {_OR: [{field: {_IN: named}}, {field: {_IN: [[], None]}}]}
-
-
-# What `_updated_at` works out for each document.
-_UPDATED_AT = "updatedAt"
-
-
-def _updated_at() -> list[dict[str, Any]]:
-    """The stages working out when each document last changed: when its newest
-    version was made, or, with none, when it was recorded."""
-    return [
-        {
-            _LOOKUP: {
-                "from": VERSIONS,
-                "localField": "_id",
-                "foreignField": DOCUMENT_ID,
-                "pipeline": [
-                    {_SORT: dict(_NEWEST)},
-                    {_LIMIT: 1},
-                    {_PROJECT: {"createdAt": 1}},
-                ],
-                "as": "newest",
-            }
-        },
-        {
-            "$set": {
-                _UPDATED_AT: {"$ifNull": [{_FIRST: "$newest.createdAt"}, "$createdAt"]},
-            }
-        },
-    ]
 
 
 async def _after(
@@ -377,31 +353,29 @@ async def _after(
     after: ids.DocumentId | None,
     direction: int,
 ) -> list[dict[str, Any]]:
-    """The stage going on after `after`, where it stands in the order now."""
+    """The conditions going on after `after`, where it stands in the order now.
+
+    No later (or earlier) than it, which the index can read as a range, and then
+    either strictly so or tied and beyond it by id.
+    """
     if after is None:
         return []
 
-    found = [
-        document
-        async for document in await database[DOCUMENTS].aggregate(
-            [{_MATCH: {"_id": after}}, *_updated_at()]
-        )
-    ]
-    if not found:
+    found = await database[DOCUMENTS].find_one({"_id": after}, {_CURRENT_UPDATED_AT: 1})
+    if found is None:
         message = f"No document {after} to go on from"
         raise UnknownCursorError(message)
 
-    beyond = "$lt" if direction < 0 else "$gt"
-    updated_at = found[0][_UPDATED_AT]
+    beyond, up_to = ("$lt", "$lte") if direction < 0 else ("$gt", "$gte")
+    updated_at = found[models.CURRENT][models.UPDATED_AT]
     return [
+        {_CURRENT_UPDATED_AT: {up_to: updated_at}},
         {
-            _MATCH: {
-                _OR: [
-                    {_UPDATED_AT: {beyond: updated_at}},
-                    {_UPDATED_AT: updated_at, "_id": {beyond: after}},
-                ]
-            }
-        }
+            _OR: [
+                {_CURRENT_UPDATED_AT: {beyond: updated_at}},
+                {"_id": {beyond: after}},
+            ]
+        },
     ]
 
 
@@ -413,13 +387,10 @@ async def matching(
 ) -> set[ids.DocumentId]:
     """Those of `document_ids` that are documents whose metadata match, by the
     rule `list_documents` follows."""
-    pipeline: list[dict[str, Any]] = [
-        {_MATCH: {"_id": {_IN: list(document_ids)}}},
-        *_as_now(),
-        *_matching(metadata),
-        {_PROJECT: {"_id": 1}},
-    ]
-    cursor = await database[DOCUMENTS].aggregate(pipeline)
+    cursor = database[DOCUMENTS].find(
+        {"$and": [{"_id": {_IN: list(document_ids)}}, *_matching(metadata)]},
+        {"_id": 1},
+    )
     return {document["_id"] async for document in cursor}
 
 
@@ -622,9 +593,6 @@ async def create(
     }
     stored = await _created(database[DOCUMENTS], record)
     return models.Document.from_document(stored)
-
-
-_CURRENT_UPDATED_AT = f"{models.CURRENT}.{models.UPDATED_AT}"
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)

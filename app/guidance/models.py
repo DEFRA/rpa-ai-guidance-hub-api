@@ -299,8 +299,9 @@ class OptionCount:
 @dataclasses.dataclass(frozen=True)
 class DocumentPage:
     """One page of documents; `next_cursor` is None on the last. `counts` has, for
-    each filter, its values with how many documents have each."""
+    each filter, its values with how many documents have each: None on every page
+    but the first."""
 
     items: list[DocumentSummary]
     next_cursor: ids.DocumentId | None = None
-    counts: dict[str, list[OptionCount]] = dataclasses.field(default_factory=dict)
+    counts: dict[str, list[OptionCount]] | None = None

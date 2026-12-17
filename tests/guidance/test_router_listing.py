@@ -203,6 +203,20 @@ class TestListingDocuments:
         assert [i["id"] for i in second["items"]] == [str(seeded[0])]
         assert second["nextCursor"] is None
 
+    async def test_counts_are_given_with_the_first_page_only(self, client, database):
+        for _ in range(2):
+            await _seed(database)
+
+        first = (await client.get("/guides", params={"limit": 1})).json()
+        second = (
+            await client.get(
+                "/guides", params={"limit": 1, "cursor": first["nextCursor"]}
+            )
+        ).json()
+
+        assert set(first["counts"]) == {"scheme", "system", "audience"}
+        assert second["counts"] is None
+
     async def test_a_filter_keeps_only_documents_with_one_of_its_values(
         self, client, database
     ):
@@ -243,7 +257,7 @@ class TestListingDocuments:
 
 
 async def _add_version(database, document_id) -> None:
-    """A newer version of a document, made now."""
+    """A newer version of a document, made now, saved as a save saves one."""
     await records.create_version(
         database,
         models.Version(
@@ -254,6 +268,7 @@ async def _add_version(database, document_id) -> None:
             created_at=dt.datetime.now(tz=dt.UTC) + dt.timedelta(minutes=1),
         ),
     )
+    await records.refresh_current(database, document_id)
 
 
 class TestSortingDocuments:

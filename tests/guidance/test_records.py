@@ -235,7 +235,7 @@ class TestAGuidesDetailsAreItsLatestVersions:
     @staticmethod
     async def _guide(database, own: dict, *given: dict | None) -> ids.DocumentId:
         """A guide recorded with `own` details, with a version for each of `given`,
-        oldest first."""
+        oldest first, each saved as a save saves one."""
         document_id = ids.new_document_id()
         await records.create(database, _document(document_id, str(uuid.uuid4()), own))
         start = dt.datetime.now(tz=dt.UTC)
@@ -250,6 +250,7 @@ class TestAGuidesDetailsAreItsLatestVersions:
                     metadata=details,
                 ),
             )
+        await records.refresh_current(database, document_id)
         return document_id
 
     async def test_a_guide_is_found_with_its_latest_versions_details(self, database):
@@ -779,3 +780,77 @@ async def _uses_of_the_source_link_index(database) -> int:
             return index["accesses"]["ops"]
     message = "No index on sourceLink.canonicalLink"
     raise AssertionError(message)
+
+
+class TestAListReadsOnlyItsPage:
+    """A page is read through the list's indexes, in their order: it reads about as
+    many guides as it holds, however many there are, and never sorts them all."""
+
+    _GUIDES = 60
+    _PAGE = 5
+
+    @pytest.fixture
+    async def guides(self, database):
+        await database[records.DOCUMENTS].delete_many({})
+        start = dt.datetime.now(tz=dt.UTC)
+        for n in range(self._GUIDES):
+            document_id = ids.new_document_id()
+            await records.create_version(
+                database,
+                _made_at(
+                    document_id,
+                    start + dt.timedelta(seconds=n),
+                    {"schemes": ["a"] if n % 2 else ["b"]},
+                ),
+            )
+            await records.create(database, _document(document_id, str(uuid.uuid4())))
+
+    @staticmethod
+    async def _profiled(database, read) -> list[dict]:
+        """How Mongo read the documents collection for `read`, by its profiler."""
+        await database.command("profile", 0)
+        await database["system.profile"].drop()
+        await database.command("profile", 2)
+        try:
+            await read()
+        finally:
+            await database.command("profile", 0)
+        return [
+            entry
+            async for entry in database["system.profile"].find(
+                {"ns": f"{database.name}.{records.DOCUMENTS}", "op": "query"}
+            )
+        ]
+
+    @pytest.mark.usefixtures("guides")
+    @pytest.mark.parametrize("newest_first", [True, False])
+    @pytest.mark.parametrize("metadata", [{}, {"schemes": ["a"]}])
+    async def test_a_page_and_the_next_are_read_in_the_indexes_order(
+        self, database, metadata, newest_first
+    ):
+        async def read() -> None:
+            first = await records.list_documents(
+                database,
+                metadata=metadata,
+                after=None,
+                limit=self._PAGE,
+                newest_first=newest_first,
+            )
+            await records.list_documents(
+                database,
+                metadata=metadata,
+                after=first[-1].id,
+                limit=self._PAGE,
+                newest_first=newest_first,
+            )
+
+        reads = await self._profiled(database, read)
+
+        pages = [entry for entry in reads if entry["planSummary"] != "IDHACK"]
+        assert len(pages) == 2
+        for page in pages:
+            assert "IXSCAN" in page["planSummary"]
+            assert not page.get("hasSortStage")
+            # Half the guides have each scheme, so a filtered page reads up to twice
+            # what it holds; never every guide.
+            assert page["docsExamined"] <= 2 * (self._PAGE + 1)
