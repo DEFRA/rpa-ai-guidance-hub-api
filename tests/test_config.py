@@ -319,6 +319,56 @@ class TestAppConfig:
                 cdp_jwt_jwks_uri=jwks_uri,
             )
 
+    def test_sends_the_search_service_no_token_unless_told(self):
+        cfg = _config()
+
+        assert cfg.search_api_auth is config.SearchApiAuth.NONE
+        assert cfg.search_api_audience == "rpa_ai_guidance_hub_search"
+        assert cfg.web_identity_token_duration_seconds == 300  # noqa: PLR2004
+        assert cfg.web_identity_token_early_refresh_ms == 60000  # noqa: PLR2004
+
+    def test_reads_how_to_authenticate_to_the_search_service(self, monkeypatch):
+        monkeypatch.setenv("SEARCH_API_AUTH", "web-identity")
+        monkeypatch.setenv("SEARCH_API_AUDIENCE", "another_audience")
+
+        cfg = _config()
+
+        assert cfg.search_api_auth is config.SearchApiAuth.WEB_IDENTITY
+        assert cfg.search_api_audience == "another_audience"
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            pytest.param({"search_api_auth": "basic"}, id="an unknown way"),
+            pytest.param({"search_api_audience": ""}, id="no audience"),
+            pytest.param(
+                {"web_identity_token_duration_seconds": 59}, id="shorter than STS gives"
+            ),
+            pytest.param(
+                {"web_identity_token_duration_seconds": 3601},
+                id="longer than STS gives",
+            ),
+            pytest.param(
+                {
+                    "web_identity_token_duration_seconds": 60,
+                    "web_identity_token_early_refresh_ms": 60000,
+                },
+                id="replaced as soon as it is issued",
+            ),
+        ],
+    )
+    def test_rejects_web_identity_settings_that_cannot_work(self, settings):
+        with pytest.raises(pydantic.ValidationError):
+            _config(**settings)
+
+
+def _config(**settings) -> config.AppConfig:
+    return config.AppConfig(
+        CLAUDE_SONNET_MODEL_CONFIG=f"{VALID_MODEL},{VALID_PROFILE}",
+        **VALID_REFERENCE_KWARGS,
+        **settings,
+    )
+
 
 @pytest.mark.usefixtures("unset_config_singleton")
 class TestGetConfig:

@@ -7,6 +7,8 @@ given each version saved (`PUT /documents/{documentId}/versions/{versionId}`).
 When the search service does not answer, or answers with an error, each raises
 `SearchServiceError`; indexing raises `IndexRefusedError`, one of them, when it
 refuses a version.
+
+With `SEARCH_API_AUTH=web-identity`, each request carries a web identity token.
 """
 
 from __future__ import annotations
@@ -17,7 +19,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2
 
-from app.common import http_client
+from app import config
+from app.common import http_client, web_identity
 from app.guidance import ids
 from app.search import guide_search, title_search
 
@@ -31,20 +34,39 @@ if TYPE_CHECKING:
 # echoed back.
 _REFUSAL_TEXT_LIMIT = 200
 
+# It refused who is asking, not the version: the version is still good once the
+# settings are put right, on either side.
+_CALLER_REFUSED = (httpx2.codes.UNAUTHORIZED, httpx2.codes.FORBIDDEN)
+
 
 class SearchServiceError(Exception):
     """The search service did not answer, or answered with an error."""
 
 
 class IndexRefusedError(SearchServiceError):
-    """The search service refused a version (4xx): sending it again would not help."""
+    """The search service refused a version (4xx, but not 401 or 403): sending it again
+    would not help."""
+
+
+def _authenticated_client() -> httpx2.AsyncClient:
+    """A client that authenticates as `SEARCH_API_AUTH` says."""
+    settings = config.get_config()
+
+    if settings.search_api_auth is not config.SearchApiAuth.WEB_IDENTITY:
+        return http_client.create_async_client()
+
+    return http_client.create_async_client(
+        auth=web_identity.WebIdentityAuth(
+            web_identity.get_provider(), settings.search_api_audience
+        )
+    )
 
 
 class SearchServiceGuideSearch:
     def __init__(
         self,
         base_url: str,
-        open_client: Callable[[], httpx2.AsyncClient] = http_client.create_async_client,
+        open_client: Callable[[], httpx2.AsyncClient] = _authenticated_client,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._open_client = open_client
@@ -70,7 +92,7 @@ class SearchServiceTitleSearch:
     def __init__(
         self,
         base_url: str,
-        open_client: Callable[[], httpx2.AsyncClient] = http_client.create_async_client,
+        open_client: Callable[[], httpx2.AsyncClient] = _authenticated_client,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._open_client = open_client
@@ -102,8 +124,13 @@ async def _asked(
     try:
         async with open_client() as client:
             return await client.request(method, url, **request)
+
     except httpx2.HTTPError as error:
         message = f"The search service did not answer: {error}"
+        raise SearchServiceError(message) from error
+
+    except web_identity.WebIdentityTokenError as error:
+        message = f"The search service was not asked: {error}"
         raise SearchServiceError(message) from error
 
 
@@ -134,7 +161,7 @@ class SearchServiceIndex:
     def __init__(
         self,
         base_url: str,
-        open_client: Callable[[], httpx2.AsyncClient] = http_client.create_async_client,
+        open_client: Callable[[], httpx2.AsyncClient] = _authenticated_client,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._open_client = open_client
@@ -145,9 +172,9 @@ class SearchServiceIndex:
         It answers before it has indexed it, so a failure there is not seen here.
 
         Raises:
-            IndexRefusedError: if it refuses the version (4xx).
-            SearchServiceError: if it does not answer, or fails (5xx), so that it can
-                be tried again.
+            IndexRefusedError: if it refuses the version (4xx, but not 401 or 403).
+            SearchServiceError: if it does not answer, fails (5xx), or refuses this
+                API as a caller (401 or 403), so that it can be tried again.
         """
         response = await _asked(
             self._open_client,
@@ -155,12 +182,14 @@ class SearchServiceIndex:
             f"{self._base_url}/documents/{version.document_id}/versions/{version.id}",
             json=_index_request(version, metadata),
         )
-        if response.is_client_error:
+
+        if response.is_client_error and response.status_code not in _CALLER_REFUSED:
             message = (
                 f"The search service refused version {version.id}: "
                 f"{response.status_code} {response.text[:_REFUSAL_TEXT_LIMIT]}"
             )
             raise IndexRefusedError(message)
+
         _successful(response)
 
 

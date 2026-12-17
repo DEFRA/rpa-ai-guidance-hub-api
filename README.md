@@ -18,6 +18,7 @@ This is work-in-progress. See [To Do List](./TODO.md)
     - [Ids](#ids)
     - [Guarding routes](#guarding-routes)
   - [Authentication](#authentication)
+    - [Calling the search service](#calling-the-search-service)
   - [API endpoints](#api-endpoints)
   - [Further reading](#further-reading)
   - [Custom Cloudwatch Metrics](#custom-cloudwatch-metrics)
@@ -85,6 +86,11 @@ or malformed, naming the offending variable. Copy `.env.example` to `.env` for l
 | `USE_AUTH` | no | Require a CDP web-identity token on API routes, see [Authentication](#authentication) | `false` |
 | `CDP_JWT_ISSUER` | with `USE_AUTH` (set by CDP) | Expected token issuer (`iss`) | |
 | `CDP_JWT_JWKS_URI` | with `USE_AUTH` (set by CDP) | URL of the issuer's JWKS, used to verify token signatures | |
+| `SEARCH_API_BASE_URL` | yes | The search service's address | |
+| `SEARCH_API_AUTH` | no | `none` or `web-identity`, see [Calling the search service](#calling-the-search-service) | `none` |
+| `SEARCH_API_AUDIENCE` | no | Audience of the web identity token sent to the search service | `rpa_ai_guidance_hub_search` |
+| `WEB_IDENTITY_TOKEN_DURATION_SECONDS` | no | How long each web identity token is asked to last (60-3600) | `300` |
+| `WEB_IDENTITY_TOKEN_EARLY_REFRESH_MS` | no | How long before it expires a web identity token is replaced. Must be shorter than the duration | `60000` |
 
 `AWS_ACCOUNT`, `CDP_JWT_ISSUER` and `CDP_JWT_JWKS_URI` are injected automatically by the CDP
 platform, so they are never set in a deployed environment's config. They only need to be in `.env`
@@ -273,7 +279,7 @@ uv run task typecheck # mypy over app/ and tests/
 uv run task openapi   # regenerate docs/openapi.json (openapi-check verifies it is current)
 ```
 
-**Docker is required.** Tests that touch MongoDB or S3 start real containers with
+**Docker is required.** Tests that touch MongoDB, S3, SQS or STS start real containers with
 [testcontainers](https://testcontainers.com/) (`tests/support/`), so without a running Docker daemon
 those tests fail rather than skip. Everything else runs offline.
 
@@ -431,6 +437,22 @@ specific reason is only in the logs (from the `app.auth.service` logger).
 | 503 | `Unable to verify token at this time` | The JWKS endpoint is unreachable or returned something unusable |
 
 Tokens are never logged, and neither are exceptions' tracebacks for auth failures.
+
+### Calling the search service
+
+`SEARCH_API_AUTH` says how the API's own requests to the search service are authenticated:
+
+- `none` (default): no `Authorization` header. Use this locally: the local stack does not
+  set floci up to issue web identity tokens.
+- `web-identity`: each request sends a web identity token from AWS STS as a bearer token, issued for
+  `SEARCH_API_AUDIENCE`. The API's role must be allowed `sts:GetWebIdentityToken`.
+
+Turn it on here before setting `USE_AUTH=true` on the search service, which then refuses requests
+without a token.
+
+Tokens are cached for each audience (`app/common/web_identity.py`). If STS issues none, or the search
+service answers 401 or 403, a search answers 502, and a version being indexed is tried again rather
+than given up as refused.
 
 ## API endpoints
 

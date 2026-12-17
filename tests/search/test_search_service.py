@@ -12,6 +12,8 @@ import json
 import httpx2
 import pytest
 
+from app import config
+from app.common import http_client, web_identity
 from app.guidance import ids, models
 from app.search import guide_search, search_service, title_search
 from tests.fixtures import search_service as answers
@@ -123,6 +125,19 @@ class TestIndexingAVersionInTheSearchService:
 
         with pytest.raises(search_service.IndexRefusedError):
             await indexing.index(version, {"guideTitle": "Paying claims"})
+
+    @pytest.mark.parametrize("status", [401, 403])
+    async def test_fails_to_be_tried_again_when_this_api_is_refused_as_a_caller(
+        self, status
+    ):
+        """The version is good: it must not be given up while auth is put right."""
+        indexing = _indexing(lambda _request: httpx2.Response(status))
+        version = _version()
+
+        with pytest.raises(search_service.SearchServiceError) as raised:
+            await indexing.index(version, {"guideTitle": "Paying claims"})
+
+        assert raised.type is search_service.SearchServiceError
 
     async def test_fails_to_be_tried_again_when_the_search_service_fails(self):
         indexing = _indexing(lambda _request: httpx2.Response(503))
@@ -288,3 +303,93 @@ class TestFindingGuidesByTitleInTheSearchService:
 def _refused(request: httpx2.Request) -> httpx2.Response:
     message = "Connection refused"
     raise httpx2.ConnectError(message, request=request)
+
+
+class _Tokens:
+    """A provider of web identity tokens, or of none."""
+
+    def __init__(self, failure: Exception | None = None) -> None:
+        self._failure = failure
+
+    async def token(self, audience: str) -> str:
+        if self._failure:
+            raise self._failure
+
+        return f"token-for-{audience}"
+
+
+async def _search_a_guide() -> None:
+    searching = search_service.SearchServiceGuideSearch(BASE_URL)
+    await searching.in_guide(ids.new_document_id(), "pay")
+
+
+async def _find_by_title() -> None:
+    await search_service.SearchServiceTitleSearch(BASE_URL).like("pay", limit=8)
+
+
+async def _index() -> None:
+    await search_service.SearchServiceIndex(BASE_URL).index(_version(), {})
+
+
+@pytest.mark.parametrize("ask", [_search_a_guide, _find_by_title, _index])
+class TestAuthenticatingToTheSearchService:
+    """By the client each uses when it is given no other, as the app gives none."""
+
+    @pytest.fixture
+    def asked(self, monkeypatch) -> list[httpx2.Request]:
+        """The requests the search service is sent. It fails each one, which is
+        enough to see what was asked."""
+        requests: list[httpx2.Request] = []
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            requests.append(request)
+
+            return httpx2.Response(503)
+
+        def client(*, auth: httpx2.Auth | None = None) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(
+                auth=auth, transport=httpx2.MockTransport(handler)
+            )
+
+        monkeypatch.setattr(http_client, "create_async_client", client)
+
+        return requests
+
+    async def test_sends_a_token_for_the_search_service(self, monkeypatch, asked, ask):
+        _authenticate(monkeypatch, config.SearchApiAuth.WEB_IDENTITY, _Tokens())
+
+        with pytest.raises(search_service.SearchServiceError, match="503"):
+            await ask()
+
+        assert [request.headers["Authorization"] for request in asked] == [
+            "Bearer token-for-search-audience"
+        ]
+
+    async def test_sends_no_token_when_auth_is_off(self, monkeypatch, asked, ask):
+        _authenticate(monkeypatch, config.SearchApiAuth.NONE, _Tokens())
+
+        with pytest.raises(search_service.SearchServiceError, match="503"):
+            await ask()
+
+        assert ["Authorization" in request.headers for request in asked] == [False]
+
+    async def test_asks_nothing_when_there_is_no_token(self, monkeypatch, asked, ask):
+        failure = web_identity.WebIdentityTokenError("STS away")
+        _authenticate(monkeypatch, config.SearchApiAuth.WEB_IDENTITY, _Tokens(failure))
+
+        with pytest.raises(
+            search_service.SearchServiceError, match="STS away"
+        ) as raised:
+            await ask()
+
+        assert raised.type is search_service.SearchServiceError
+        assert asked == []
+
+
+def _authenticate(monkeypatch, auth: config.SearchApiAuth, tokens: _Tokens) -> None:
+    settings = config.get_config().model_copy(
+        update={"search_api_auth": auth, "search_api_audience": "search-audience"}
+    )
+
+    monkeypatch.setattr(config, "get_config", lambda: settings)
+    monkeypatch.setattr(web_identity, "get_provider", lambda: tokens)

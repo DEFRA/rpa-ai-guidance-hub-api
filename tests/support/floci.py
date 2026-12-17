@@ -1,4 +1,4 @@
-"""Testcontainers support for S3 and SQS tests against floci, a mocked AWS.
+"""Testcontainers support for S3, SQS and STS tests against floci, a mocked AWS.
 
 moto imitates S3 in memory, and is what the store is tested against: it is fast and
 needs nothing running. floci is the AWS emulator the local stack runs, and it has
@@ -26,7 +26,7 @@ from testcontainers.core.container import DockerContainer
 
 FLOCI_IMAGE = (
     "floci/floci@sha256:"
-    "e84b1be922a9406852d88d5c7cdf9f76cdf83045bcf21a39d35b80473e433f39"  # 2.5.0-compat
+    "37d3f5ecd1b47105303d609a7aa51a41a0514e0805fc5ff384733a8c2cf9e70a"  # 2.7.0-compat
 )
 _PORT = 4566
 _READY_WITHIN_SECONDS = 60
