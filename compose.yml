@@ -13,14 +13,14 @@ services:
       - cdp-tenant
 
   redis:
-    image: redis@sha256:3ce533b2b057f74b235d1d8697ae08b1b6ff0a5e16827ea6a377b6365693c7ed # 7.2.3-alpine3.18
+    image: redis@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030 # 7.2.3-alpine3.18
     ports:
       - '6379:6379'
     networks:
       - cdp-tenant
 
   mongodb:
-    image: mongo@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058 # 7.0.28
+    image: mongo@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5 # 7.0.28
     networks:
       - cdp-tenant
     ports:
