@@ -331,29 +331,28 @@ async def _index() -> None:
     await search_service.SearchServiceIndex(BASE_URL).index(_version(), {})
 
 
+@pytest.fixture
+def asked(monkeypatch) -> list[httpx2.Request]:
+    """The requests the search service is sent. It fails each one, which is enough
+    to see what was asked."""
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+
+        return httpx2.Response(503)
+
+    def client(*, auth: httpx2.Auth | None = None) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(auth=auth, transport=httpx2.MockTransport(handler))
+
+    monkeypatch.setattr(http_client, "create_async_client", client)
+
+    return requests
+
+
 @pytest.mark.parametrize("ask", [_search_a_guide, _find_by_title, _index])
 class TestAuthenticatingToTheSearchService:
     """By the client each uses when it is given no other, as the app gives none."""
-
-    @pytest.fixture
-    def asked(self, monkeypatch) -> list[httpx2.Request]:
-        """The requests the search service is sent. It fails each one, which is
-        enough to see what was asked."""
-        requests: list[httpx2.Request] = []
-
-        def handler(request: httpx2.Request) -> httpx2.Response:
-            requests.append(request)
-
-            return httpx2.Response(503)
-
-        def client(*, auth: httpx2.Auth | None = None) -> httpx2.AsyncClient:
-            return httpx2.AsyncClient(
-                auth=auth, transport=httpx2.MockTransport(handler)
-            )
-
-        monkeypatch.setattr(http_client, "create_async_client", client)
-
-        return requests
 
     async def test_sends_a_token_for_the_search_service(self, monkeypatch, asked, ask):
         _authenticate(monkeypatch, config.SearchApiAuth.WEB_IDENTITY, _Tokens())

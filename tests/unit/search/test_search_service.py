@@ -1,7 +1,7 @@
 """Searching with a web identity token that floci issued, checked as the search
 service checks one: its signature, issuer, audience, expiry and subject.
 
-`tests/common/test_web_identity.py` covers caching and failures, against a stub.
+`tests/unit/common/test_web_identity.py` covers caching and failures, against a stub.
 """
 
 from __future__ import annotations
@@ -120,32 +120,34 @@ def asked(monkeypatch) -> list[httpx2.Request]:
 
 
 @pytest.mark.usefixtures("running_as_the_api")
-async def test_a_search_carries_a_token_the_search_service_accepts(issuer, asked):
-    searching = search_service.SearchServiceGuideSearch("http://search.test")
+class TestAuthenticatingToTheSearchService:
+    async def test_a_search_carries_a_token_the_search_service_accepts(
+        self, issuer, asked
+    ):
+        searching = search_service.SearchServiceGuideSearch("http://search.test")
 
-    await searching.in_guide(ids.new_document_id(), "pay")
+        await searching.in_guide(ids.new_document_id(), "pay")
 
-    scheme, _, token = asked[0].headers["Authorization"].partition(" ")
-    signing_key = jwt.PyJWKClient(issuer.jwks_uri).get_signing_key_from_jwt(token)
-    claims = jwt.decode(
-        token,
-        signing_key.key,
-        algorithms=["RS256"],
-        issuer=issuer.url,
-        audience=SEARCH,
-        options={"require": ["exp"]},
-    )
+        scheme, _, token = asked[0].headers["Authorization"].partition(" ")
+        signing_key = jwt.PyJWKClient(issuer.jwks_uri).get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            issuer=issuer.url,
+            audience=SEARCH,
+            options={"require": ["exp"]},
+        )
 
-    assert scheme == "Bearer"
-    assert claims["sub"] == ROLE_ARN
+        assert scheme == "Bearer"
+        assert claims["sub"] == ROLE_ARN
 
+    @pytest.mark.usefixtures("issuer")
+    async def test_searches_share_one_token_until_it_is_soon_to_expire(self, asked):
+        searching = search_service.SearchServiceGuideSearch("http://search.test")
 
-@pytest.mark.usefixtures("running_as_the_api", "issuer")
-async def test_searches_share_one_token_until_it_is_soon_to_expire(asked):
-    searching = search_service.SearchServiceGuideSearch("http://search.test")
+        await searching.in_guide(ids.new_document_id(), "pay")
+        await searching.in_guide(ids.new_document_id(), "claim")
 
-    await searching.in_guide(ids.new_document_id(), "pay")
-    await searching.in_guide(ids.new_document_id(), "claim")
-
-    first, second = [request.headers["Authorization"] for request in asked]
-    assert first == second
+        first, second = [request.headers["Authorization"] for request in asked]
+        assert first == second
