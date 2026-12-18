@@ -1,3 +1,4 @@
+import enum
 import logging
 from typing import Annotated
 
@@ -116,6 +117,13 @@ def _parse_reference_options(v: str) -> list[dict[str, str]]:
     return options
 
 
+class SearchApiAuth(enum.StrEnum):
+    """How the API says who it is to the search service."""
+
+    NONE = "none"
+    WEB_IDENTITY = "web-identity"
+
+
 class AppConfig(pydantic_settings.BaseSettings):
     model_config = pydantic_settings.SettingsConfigDict()
     python_env: str | None = None
@@ -165,6 +173,29 @@ class AppConfig(pydantic_settings.BaseSettings):
     search_api_base_url: str = pydantic.Field(
         ...,
         description="The search service's address, for search in one guide and by title",
+    )
+    search_api_auth: SearchApiAuth = pydantic.Field(
+        default=SearchApiAuth.NONE,
+        description=(
+            "How requests to the search service are authenticated: none, or "
+            "web-identity (an AWS STS web identity token as a bearer token)"
+        ),
+    )
+    search_api_audience: str = pydantic.Field(
+        default="rpa_ai_guidance_hub_search",
+        min_length=1,
+        description="Audience of the web identity token sent to the search service",
+    )
+    web_identity_token_duration_seconds: int = pydantic.Field(
+        default=300,
+        ge=60,
+        le=3600,
+        description="How long each web identity token is asked to last",
+    )
+    web_identity_token_early_refresh_ms: int = pydantic.Field(
+        default=60000,
+        ge=0,
+        description="How long before it expires a web identity token is replaced",
     )
     search_rebuild_concurrency: int = pydantic.Field(
         default=4,
@@ -238,6 +269,22 @@ class AppConfig(pydantic_settings.BaseSettings):
 
         if missing:
             msg = f"USE_AUTH is enabled but these are not set: {', '.join(missing)}"
+            raise ValueError(msg)
+
+        return self
+
+    @pydantic.model_validator(mode="after")
+    def validate_web_identity_token_settings(self) -> AppConfig:
+        """
+        Require a token to outlast its early refresh, or none would be reused.
+        """
+        duration_ms = self.web_identity_token_duration_seconds * 1000
+
+        if self.web_identity_token_early_refresh_ms >= duration_ms:
+            msg = (
+                "WEB_IDENTITY_TOKEN_EARLY_REFRESH_MS must be shorter than "
+                "WEB_IDENTITY_TOKEN_DURATION_SECONDS"
+            )
             raise ValueError(msg)
 
         return self

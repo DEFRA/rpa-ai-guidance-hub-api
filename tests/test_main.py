@@ -132,15 +132,18 @@ def test_root():
     assert response.status_code == 404
 
 
-def test_main_sets_proxy_envs(mocker, monkeypatch):
+def test_main_sets_proxy_envs(mocker):
     mocker.patch("app.entrypoints.fastapi.uvicorn.run")
     # Patched on log_utils, which survives the entrypoint reload below, so main()
     # does not leave its exception hooks installed for the rest of the test run.
     mocker.patch("app.common.log_utils.install_excepthooks")
     mocker.patch("app.common.log_utils.configure_logging")
 
-    monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    # main() writes os.environ itself; restore all of it, or its proxy leaks into
+    # later tests. monkeypatch.delenv saves nothing for a variable that is absent.
+    mocker.patch.dict(os.environ)
+    os.environ.pop("HTTP_PROXY", None)
+    os.environ.pop("HTTPS_PROXY", None)
 
     mock_config = mocker.Mock()
     mock_config.http_proxy = "http://proxy:8080"
@@ -164,15 +167,18 @@ def test_main_sets_proxy_envs(mocker, monkeypatch):
     assert os.environ.get("HTTPS_PROXY") == "http://proxy:8080"
 
 
-def test_main_no_proxy_in_config(mocker, monkeypatch):
+def test_main_no_proxy_in_config(mocker):
     mocker.patch("app.entrypoints.fastapi.uvicorn.run")
     # Patched on log_utils, which survives the entrypoint reload below, so main()
     # does not leave its exception hooks installed for the rest of the test run.
     mocker.patch("app.common.log_utils.install_excepthooks")
     mocker.patch("app.common.log_utils.configure_logging")
 
-    monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    # main() writes os.environ itself; restore all of it, or its proxy leaks into
+    # later tests. monkeypatch.delenv saves nothing for a variable that is absent.
+    mocker.patch.dict(os.environ)
+    os.environ.pop("HTTP_PROXY", None)
+    os.environ.pop("HTTPS_PROXY", None)
 
     mock_config = mocker.Mock()
     mock_config.http_proxy = None

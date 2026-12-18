@@ -20,8 +20,11 @@ def hook_request_tracing(request: httpx2.Request) -> None:
         request.headers[app_config.get_config().tracing_header] = trace_id
 
 
-def create_async_client(request_timeout: int = 30) -> httpx2.AsyncClient:
+def create_async_client(
+    request_timeout: int = 30, *, auth: httpx2.Auth | None = None
+) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
+        auth=auth,
         timeout=request_timeout,
         event_hooks={"request": [async_hook_request_tracing]},
     )

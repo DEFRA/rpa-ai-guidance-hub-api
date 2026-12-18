@@ -83,6 +83,17 @@ def test_create_async_client_custom_timeout():
     assert client.timeout.read == 60
 
 
+def test_create_async_client_sends_no_credentials_unless_given_them():
+    client = http_client.create_async_client()
+    assert client.auth is None
+
+
+def test_create_async_client_uses_the_auth_it_is_given():
+    auth = httpx2.Auth()
+    client = http_client.create_async_client(auth=auth)
+    assert client.auth is auth
+
+
 def test_create_async_client_tracing_hook_registered():
     client = http_client.create_async_client()
     assert http_client.async_hook_request_tracing in client.event_hooks["request"]
