@@ -15,6 +15,9 @@ from app.guidance.parsing import problems as parse_problems
 
 COLLECTION_NAME = "document_staging"
 
+_STAGE = "processing.stage"
+_STATUS = "processing.status"
+
 # A save under way updates its record at every step, and the longest wait in a healthy
 # one is a message's visibility timeout between deliveries, two minutes. One with no
 # update for this long has nothing working on it: its job never reached the queue, or
@@ -58,6 +61,7 @@ class StagingStore(Protocol):
         file_id: ids.FileId,
         reason: str,
         code: staging_models.ProcessingErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
     ) -> None: ...
 
 
@@ -71,6 +75,21 @@ class MongoStagingStore:
     async def ensure_indexes(self) -> None:
         await self._collection.create_index("expires_at", expireAfterSeconds=0)
 
+    async def _upgrade(self, file_id: ids.FileId) -> None:
+        """Give a record written before `processing` was kept its equivalent, so that
+        an update can match on it and set parts of it. `updated_at` is left alone, as
+        it says whether a save is stale."""
+        not_upgraded = {"_id": file_id, "processing": {"$exists": False}}
+        document = await self._collection.find_one(not_upgraded)
+
+        if document is None:
+            return
+
+        processing = staging_models.Processing.from_legacy_document(document)
+        await self._collection.update_one(
+            not_upgraded, {"$set": {"processing": processing.to_document()}}
+        )
+
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
     async def claim(self, file_id: ids.FileId, path: str) -> bool:
         now = datetime.now(UTC)
@@ -79,14 +98,12 @@ class MongoStagingStore:
             await self._collection.update_one(
                 {
                     "_id": file_id,
-                    "processing.status": staging_models.ProcessingStatus.PENDING.value,
+                    _STATUS: staging_models.ProcessingStatus.PENDING.value,
                 },
                 {
                     "$set": {
-                        "processing.stage": staging_models.ProcessingStage.PARSE.value,
-                        "processing.status": (
-                            staging_models.ProcessingStatus.IN_PROGRESS.value
-                        ),
+                        _STAGE: staging_models.ProcessingStage.PARSE.value,
+                        _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
                         "updated_at": now,
                         "expires_at": now + timedelta(seconds=self._retention_seconds),
                     },
@@ -107,7 +124,7 @@ class MongoStagingStore:
             {"_id": file_id},
             {
                 "$set": {
-                    "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
+                    _STATUS: staging_models.ProcessingStatus.COMPLETE.value,
                     "title": info.title,
                     "version": info.version,
                     "last_modified": info.last_modified,
@@ -172,11 +189,13 @@ class MongoStagingStore:
             The staged document with its ids, or None if the file is not staged (or
             has expired) or its parse is not complete.
         """
+        await self._upgrade(file_id)
+
         await self._collection.update_one(
             {
                 "_id": file_id,
-                "processing.stage": staging_models.ProcessingStage.PARSE.value,
-                "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
+                _STAGE: staging_models.ProcessingStage.PARSE.value,
+                _STATUS: staging_models.ProcessingStatus.COMPLETE.value,
                 "document_id": {"$exists": False},
             },
             {
@@ -208,14 +227,16 @@ class MongoStagingStore:
         attempt that never committed looks like. Promoting a file whose record has
         already gone is not an error.
         """
+        await self._upgrade(file_id)
+
         now = datetime.now(UTC)
         await self._collection.update_one(
             {"_id": file_id},
             {
                 "$set": {
                     "promoted_at": now,
-                    "processing.stage": staging_models.ProcessingStage.SAVE.value,
-                    "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
+                    _STAGE: staging_models.ProcessingStage.SAVE.value,
+                    _STATUS: staging_models.ProcessingStatus.COMPLETE.value,
                     "processing.error": None,
                     "updated_at": now,
                 }
@@ -237,6 +258,8 @@ class MongoStagingStore:
             recently updated, or finished, or the file is not staged with its ids
             reserved.
         """
+        await self._upgrade(file_id)
+
         now = datetime.now(UTC)
         save = staging_models.ProcessingStage.SAVE.value
         started = staging_models.Processing(
@@ -249,18 +272,14 @@ class MongoStagingStore:
                 "_id": file_id,
                 "document_id": {"$exists": True},
                 "$or": [
-                    {"processing.stage": staging_models.ProcessingStage.PARSE.value},
+                    {_STAGE: staging_models.ProcessingStage.PARSE.value},
                     {
-                        "processing.stage": save,
-                        "processing.status": (
-                            staging_models.ProcessingStatus.FAILED.value
-                        ),
+                        _STAGE: save,
+                        _STATUS: staging_models.ProcessingStatus.FAILED.value,
                     },
                     {
-                        "processing.stage": save,
-                        "processing.status": (
-                            staging_models.ProcessingStatus.IN_PROGRESS.value
-                        ),
+                        _STAGE: save,
+                        _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
                         "updated_at": {"$lt": now - _STALE_SAVE},
                     },
                 ],
@@ -280,6 +299,8 @@ class MongoStagingStore:
         self, file_id: ids.FileId, completed: int, total: int
     ) -> None:
         """Record how many of the save's steps are done, out of how many."""
+        await self._upgrade(file_id)
+
         steps = staging_models.ProcessingSteps(completed=completed, total=total)
 
         await self._collection.update_one(
@@ -298,31 +319,34 @@ class MongoStagingStore:
         file_id: ids.FileId,
         reason: str,
         code: staging_models.ProcessingErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
     ) -> None:
         """Record that the save failed, and why. It can be started again.
 
         A save already complete stays so: its document exists, whatever an overlapping
         delivery of the same message then does.
         """
+        await self._upgrade(file_id)
+
         save = staging_models.ProcessingStage.SAVE.value
-        failure = staging_models.ProcessingFailure(code=code, message=reason)
+        failure = staging_models.ProcessingFailure(
+            code=code, message=reason, problems=problems
+        )
 
         await self._collection.update_one(
             {
                 "_id": file_id,
                 "$nor": [
                     {
-                        "processing.stage": save,
-                        "processing.status": (
-                            staging_models.ProcessingStatus.COMPLETE.value
-                        ),
+                        _STAGE: save,
+                        _STATUS: staging_models.ProcessingStatus.COMPLETE.value,
                     }
                 ],
             },
             {
                 "$set": {
-                    "processing.stage": save,
-                    "processing.status": staging_models.ProcessingStatus.FAILED.value,
+                    _STAGE: save,
+                    _STATUS: staging_models.ProcessingStatus.FAILED.value,
                     "processing.error": failure.to_document(),
                     "updated_at": datetime.now(UTC),
                 }

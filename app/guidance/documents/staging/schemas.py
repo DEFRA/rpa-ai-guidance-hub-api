@@ -151,7 +151,7 @@ class ProcessingErrorResponse(pydantic.BaseModel):
 
     code: models.ProcessingErrorCode
     message: str
-    # What the parse found wrong, and where. A save has none.
+    # What was found wrong in the file, and where. Empty for any other failure.
     problems: list[ProblemResponse]
 
     @classmethod

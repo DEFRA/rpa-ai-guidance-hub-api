@@ -31,6 +31,7 @@ from app.guidance import conversion, models, records, router, service
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.parsing import errors
+from app.guidance.parsing import problems as parse_problems
 from app.search import search_service
 from tests.fakes import search_index as fake_search_index
 from tests.fakes import submitter as fake_submitter
@@ -285,12 +286,15 @@ class FakeStaging:
         file_id: str,
         reason: str,
         code: staging_models.ProcessingErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
     ) -> None:
         self._process(
             file_id,
             stage=staging_models.ProcessingStage.SAVE,
             status=staging_models.ProcessingStatus.FAILED,
-            error=staging_models.ProcessingFailure(code=code, message=reason),
+            error=staging_models.ProcessingFailure(
+                code=code, message=reason, problems=problems
+            ),
         )
 
     async def promote(self, file_id: str) -> None:

@@ -33,6 +33,7 @@ from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import store as staging_store
 from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
+from app.guidance.parsing import problems as parse_problems
 from app.search import search_service
 from tests.fakes import search_index as fake_search_index
 from tests.fixtures import word_documents
@@ -784,6 +785,10 @@ class TestAFailureRetryingCannotFix:
         assert "cannot show" in staged.processing.error.message
 
         assert staged.processing.error.code == "unsupported_content"
+        [problem] = staged.processing.error.problems
+        assert problem.code == parse_problems.ProblemCode.UNSUPPORTED_PICTURE
+        assert problem.details == {"format": "wmf", "count": 1}
+        assert [place.section_heading for place in problem.locations] == ["Applying"]
 
         counted.assert_any_call(
             "ParseProblem",

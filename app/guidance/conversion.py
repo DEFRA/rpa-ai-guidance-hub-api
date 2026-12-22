@@ -241,12 +241,16 @@ class ConversionHandler:
             # Counted first, so it is counted even when MongoDB is down.
             _count_failure("unfixable")
 
-            if isinstance(unfixable, errors.UnsupportedContentError):
-                for problem in unfixable.problems:
-                    upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
+            problems = (
+                unfixable.problems
+                if isinstance(unfixable, errors.UnsupportedContentError)
+                else ()
+            )
+            for problem in problems:
+                upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
 
             await self._staging.fail_saving(
-                job.file_id, str(unfixable), _save_code(unfixable)
+                job.file_id, str(unfixable), _save_code(unfixable), problems
             )
 
         except Exception as failure:

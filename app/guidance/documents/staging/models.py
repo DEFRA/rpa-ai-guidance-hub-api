@@ -40,7 +40,8 @@ class ProcessingErrorCode(StrEnum):
     INDEX_REFUSED = "index_refused"
     NOT_STARTED = "not_started"
 
-    # Any other failure, recorded once SQS has no delivery left to try.
+    # Any other failure, recorded once SQS has no delivery left to try, or one recorded
+    # before failures had codes.
     UNEXPECTED = "unexpected"
 
 
@@ -70,7 +71,7 @@ class ProcessingSteps:
 
 @dataclass(frozen=True)
 class ProcessingFailure:
-    """Why a stage failed. Only a parse says which problems it found."""
+    """Why a stage failed, with the problems found in the file, if those are why."""
 
     code: ProcessingErrorCode
     message: str
@@ -130,6 +131,35 @@ class Processing:
             status=ProcessingStatus(document["status"]),
             steps=ProcessingSteps.from_document(steps) if steps else None,
             error=ProcessingFailure.from_document(error) if error else None,
+        )
+
+    @classmethod
+    def from_legacy_document(cls, document: Mapping[str, Any]) -> Processing:
+        """Read a staging record written before `processing` was kept, which has a
+        status, and an error with no code, for each stage."""
+        saving_status = document.get("saving_status")
+        if saving_status is None:
+            stage, status = ProcessingStage.PARSE, document["parsing_status"]
+            message = document.get("parse_error")
+        else:
+            stage, status = ProcessingStage.SAVE, saving_status
+            message = document.get("save_error")
+
+        completed = document.get("save_steps_completed")
+
+        return cls(
+            stage=stage,
+            status=ProcessingStatus(status),
+            steps=(
+                ProcessingSteps(completed, document.get("save_steps_total"))
+                if completed is not None
+                else None
+            ),
+            error=(
+                ProcessingFailure(ProcessingErrorCode.UNEXPECTED, message)
+                if message is not None
+                else None
+            ),
         )
 
 
@@ -192,9 +222,15 @@ class StagedDocument:
         if isinstance(last_modified, datetime) and last_modified.tzinfo is None:
             last_modified = last_modified.replace(tzinfo=UTC)
 
+        processing = (
+            Processing.from_document(document["processing"])
+            if "processing" in document
+            else Processing.from_legacy_document(document)
+        )
+
         return cls(
             file_id=document["_id"],
-            processing=Processing.from_document(document["processing"]),
+            processing=processing,
             path=document["path"],
             created_at=created_at,
             updated_at=updated_at,

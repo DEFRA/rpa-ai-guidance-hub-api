@@ -198,3 +198,72 @@ class TestProcessing:
         )
 
         assert processing.is_parsed is parsed
+
+
+class TestARecordWrittenBeforeProcessingWasKept:
+    @pytest.mark.parametrize(
+        ("fields", "expected"),
+        [
+            (
+                {"parsing_status": "in_progress"},
+                models.Processing(
+                    models.ProcessingStage.PARSE, models.ProcessingStatus.IN_PROGRESS
+                ),
+            ),
+            (
+                {"parsing_status": "failed", "parse_error": "not a .docx"},
+                models.Processing(
+                    models.ProcessingStage.PARSE,
+                    models.ProcessingStatus.FAILED,
+                    error=models.ProcessingFailure(
+                        models.ProcessingErrorCode.UNEXPECTED, "not a .docx"
+                    ),
+                ),
+            ),
+            (
+                {
+                    "parsing_status": "complete",
+                    "saving_status": "in_progress",
+                    "save_steps_completed": 12,
+                    "save_steps_total": 74,
+                    "save_error": None,
+                },
+                models.Processing(
+                    models.ProcessingStage.SAVE,
+                    models.ProcessingStatus.IN_PROGRESS,
+                    steps=models.ProcessingSteps(completed=12, total=74),
+                ),
+            ),
+            (
+                {
+                    "parsing_status": "complete",
+                    "saving_status": "failed",
+                    "save_steps_completed": 0,
+                    "save_steps_total": None,
+                    "save_error": "refused",
+                },
+                models.Processing(
+                    models.ProcessingStage.SAVE,
+                    models.ProcessingStatus.FAILED,
+                    steps=models.ProcessingSteps(completed=0),
+                    error=models.ProcessingFailure(
+                        models.ProcessingErrorCode.UNEXPECTED, "refused"
+                    ),
+                ),
+            ),
+        ],
+        ids=["parsing", "parse failed", "saving", "save failed"],
+    )
+    def test_reads_as_the_stage_it_is_at(self, fields, expected):
+        now = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        document = {
+            "_id": "staged-legacy",
+            "path": "upload/staged-legacy",
+            "created_at": now,
+            "updated_at": now,
+            **fields,
+        }
+
+        staged = models.StagedDocument.from_document(document)
+
+        assert staged.processing == expected
