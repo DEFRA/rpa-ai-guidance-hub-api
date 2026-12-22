@@ -12,7 +12,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.guidance.documents.staging import models, store
+from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
+from app.guidance.parsing import problems as parse_problems
 
 
 class InMemoryStagingStore(store.StagingStore):
@@ -24,7 +26,7 @@ class InMemoryStagingStore(store.StagingStore):
 
         if (
             existing is not None
-            and existing.parsing_status != models.ParsingStatus.PENDING
+            and existing.processing.status != models.ProcessingStatus.PENDING
         ):
             return False
 
@@ -32,14 +34,22 @@ class InMemoryStagingStore(store.StagingStore):
         if existing is None:
             existing = models.StagedDocument(
                 file_id=file_id,
-                parsing_status=models.ParsingStatus.PENDING,
+                processing=models.Processing(
+                    stage=models.ProcessingStage.PARSE,
+                    status=models.ProcessingStatus.PENDING,
+                ),
                 path=path,
                 created_at=now,
                 updated_at=now,
             )
 
         self.records[file_id] = replace(
-            existing, parsing_status=models.ParsingStatus.IN_PROGRESS, updated_at=now
+            existing,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.IN_PROGRESS,
+            ),
+            updated_at=now,
         )
         return True
 
@@ -48,7 +58,10 @@ class InMemoryStagingStore(store.StagingStore):
     ) -> None:
         self.records[file_id] = replace(
             self.records[file_id],
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             title=info.title,
             version=info.version,
             last_modified=info.last_modified,
@@ -56,11 +69,24 @@ class InMemoryStagingStore(store.StagingStore):
             updated_at=datetime.now(UTC),
         )
 
-    async def mark_failed(self, file_id: str, reason: str) -> None:
+    async def mark_failed(
+        self,
+        file_id: str,
+        reason: str,
+        code: errors.ParseErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
         self.records[file_id] = replace(
             self.records[file_id],
-            parsing_status=models.ParsingStatus.FAILED,
-            parse_error=reason,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode(code.value),
+                    message=reason,
+                    problems=problems,
+                ),
+            ),
             updated_at=datetime.now(UTC),
         )
 

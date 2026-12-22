@@ -3,7 +3,9 @@ from datetime import UTC, datetime
 import pydantic
 import pytest
 
+import app.entrypoints.fastapi
 from app.guidance.documents.staging import models, schemas
+from app.guidance.parsing import problems
 from tests.fixtures import cdp_uploader
 
 
@@ -117,64 +119,166 @@ class TestStagedDocumentResponse:
         last_modified = datetime(2026, 3, 4, 10, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="f-456",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             path="scanned/f-456.docx",
             created_at=created_at,
             updated_at=updated_at,
             title="Guidance Scheme B",
             version="2.0",
             last_modified=last_modified,
-            parse_error=None,
         )
 
         response = schemas.StagedDocumentResponse.from_staged_document(staged_document)
 
         assert response.file_id == "f-456"
-        assert response.parsing_status == models.ParsingStatus.COMPLETE
+        assert response.processing.status == models.ProcessingStatus.COMPLETE
         assert response.title == "Guidance Scheme B"
         assert response.version == "2.0"
         assert response.last_modified == last_modified
-        assert response.parsing_error is None
+        assert response.processing.error is None
 
     def test_serializes_with_camel_case_aliases(self):
         created_at = datetime(2026, 9, 10, 12, 0, 0, tzinfo=UTC)
         updated_at = datetime(2026, 9, 10, 12, 5, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="f-789",
-            parsing_status=models.ParsingStatus.FAILED,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.NOT_A_ZIP, message="Invalid docx"
+                ),
+            ),
             path="scanned/f-789.docx",
             created_at=created_at,
             updated_at=updated_at,
-            parse_error="Invalid docx",
         )
 
         response = schemas.StagedDocumentResponse.from_staged_document(staged_document)
         dumped = response.model_dump(by_alias=True)
 
         assert dumped["fileId"] == "f-789"
-        assert dumped["parsingStatus"] == "failed"
-        assert dumped["parsingError"] == "Invalid docx"
+        assert dumped["processing"]["status"] == "failed"
+        assert dumped["processing"]["error"] == {
+            "code": "not_a_zip",
+            "message": "Invalid docx",
+            "problems": [],
+        }
         assert "file_id" not in dumped
 
-    def test_says_how_far_saving_has_got(self):
-        created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)
+    def test_says_what_the_parse_found_wrong_and_where(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        found = problems.Problem(
+            code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+            severity=problems.Severity.ERROR,
+            locations=(
+                problems.Location(
+                    section_number="2.1", section_heading="Applying", count=2
+                ),
+            ),
+            details={"format": "emf", "count": 2},
+        )
         staged_document = models.StagedDocument(
-            file_id="f-saving",
-            parsing_status=models.ParsingStatus.COMPLETE,
-            path="upload/f-saving",
+            file_id="f-emf",
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.UNSUPPORTED_CONTENT,
+                    message="The guide has pictures in a format the hub cannot show.",
+                    problems=(found,),
+                ),
+            ),
+            path="upload/f-emf",
             created_at=created_at,
             updated_at=created_at,
-            saving_status=models.SavingStatus.FAILED,
-            save_steps_completed=3,
-            save_steps_total=74,
-            save_error="The document store refused a write",
         )
 
         dumped = schemas.StagedDocumentResponse.from_staged_document(
             staged_document
         ).model_dump(by_alias=True, mode="json")
 
-        assert dumped["savingStatus"] == "failed"
-        assert dumped["saveStepsCompleted"] == 3
-        assert dumped["saveStepsTotal"] == 74
-        assert dumped["saveError"] == "The document store refused a write"
+        assert dumped["processing"]["error"]["problems"] == [
+            {
+                "code": "unsupported_picture",
+                "severity": "error",
+                "locations": [
+                    {
+                        "sectionNumber": "2.1",
+                        "sectionHeading": "Applying",
+                        "excerpt": None,
+                        "count": 2,
+                    }
+                ],
+                "details": {"format": "emf", "count": 2},
+            }
+        ]
+
+    def test_has_no_steps_or_error_when_only_parsed(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="f-fine",
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
+            path="upload/f-fine",
+            created_at=created_at,
+            updated_at=created_at,
+        )
+
+        dumped = schemas.StagedDocumentResponse.from_staged_document(
+            staged_document
+        ).model_dump(by_alias=True, mode="json")
+
+        assert dumped["processing"] == {
+            "stage": "parse",
+            "status": "complete",
+            "steps": None,
+            "error": None,
+        }
+
+    def test_says_how_far_saving_got_and_why_it_failed(self):
+        created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="f-saving",
+            processing=models.Processing(
+                stage=models.ProcessingStage.SAVE,
+                status=models.ProcessingStatus.FAILED,
+                steps=models.ProcessingSteps(completed=3, total=74),
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.UNEXPECTED,
+                    message="The document store refused a write",
+                ),
+            ),
+            path="upload/f-saving",
+            created_at=created_at,
+            updated_at=created_at,
+        )
+
+        dumped = schemas.StagedDocumentResponse.from_staged_document(
+            staged_document
+        ).model_dump(by_alias=True, mode="json")
+
+        assert dumped["processing"] == {
+            "stage": "save",
+            "status": "failed",
+            "steps": {"completed": 3, "total": 74},
+            "error": {
+                "code": "unexpected",
+                "message": "The document store refused a write",
+                "problems": [],
+            },
+        }
+
+
+class TestOpenApi:
+    def test_lists_every_code(self):
+        schema = app.entrypoints.fastapi.openapi_schema(auth=True)
+
+        assert schema["components"]["schemas"]["ProcessingErrorCode"]["enum"] == [
+            code.value for code in models.ProcessingErrorCode
+        ]

@@ -30,7 +30,8 @@ from app.entrypoints.fastapi import app
 from app.guidance import conversion, models, records, router, service
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
-from app.guidance.parsing.errors import DocumentParseError
+from app.guidance.parsing import errors
+from app.guidance.parsing import problems as parse_problems
 from app.search import search_service
 from tests.fakes import search_index as fake_search_index
 from tests.fakes import submitter as fake_submitter
@@ -207,13 +208,17 @@ class FakeStaging:
         self,
         file_id: str = FILE,
         path: str = KEY,
-        status: staging_models.ParsingStatus = staging_models.ParsingStatus.COMPLETE,
+        status: staging_models.ProcessingStatus = staging_models.ProcessingStatus.COMPLETE,
+        processing: staging_models.Processing | None = None,
         **fields: Any,
     ) -> None:
         now = dt.datetime.now(tz=dt.UTC)
         self.staged[file_id] = staging_models.StagedDocument(
             file_id=file_id,
-            parsing_status=status,
+            processing=processing
+            or staging_models.Processing(
+                stage=staging_models.ProcessingStage.PARSE, status=status
+            ),
             path=path,
             created_at=now,
             updated_at=now,
@@ -225,6 +230,13 @@ class FakeStaging:
         if staged is not None:
             self.staged[file_id] = dataclasses.replace(staged, **fields)
 
+    def _process(self, file_id: str, **fields: Any) -> None:
+        staged = self.staged.get(file_id)
+        if staged is not None:
+            self._update(
+                file_id, processing=dataclasses.replace(staged.processing, **fields)
+            )
+
     async def get(self, file_id: str) -> staging_models.StagedDocument | None:
         return self.staged.get(file_id)
 
@@ -234,7 +246,7 @@ class FakeStaging:
         """Reserves `document_id`, else the one it mints, and the version id the file
         was staged with, else the stubbed conversion's."""
         staged = self.staged.get(file_id)
-        if staged is None or staged.parsing_status != "complete":
+        if staged is None or not staged.processing.is_parsed:
             return None
         if staged.document_id is None:
             self._update(
@@ -248,17 +260,18 @@ class FakeStaging:
         staged = self.staged.get(file_id)
         if staged is None or staged.document_id is None:
             return False
-        if staged.saving_status in (
-            staging_models.SavingStatus.IN_PROGRESS,
-            staging_models.SavingStatus.COMPLETE,
+        if (
+            staged.processing.stage == staging_models.ProcessingStage.SAVE
+            and staged.processing.status != staging_models.ProcessingStatus.FAILED
         ):
             return False
         self._update(
             file_id,
-            saving_status=staging_models.SavingStatus.IN_PROGRESS,
-            save_steps_completed=0,
-            save_steps_total=None,
-            save_error=None,
+            processing=staging_models.Processing(
+                stage=staging_models.ProcessingStage.SAVE,
+                status=staging_models.ProcessingStatus.IN_PROGRESS,
+                steps=staging_models.ProcessingSteps(completed=0),
+            ),
         )
         return True
 
@@ -266,20 +279,31 @@ class FakeStaging:
         self, file_id: str, completed: int, total: int
     ) -> None:
         self.progress.append((completed, total))
-        self._update(file_id, save_steps_completed=completed, save_steps_total=total)
+        self._process(file_id, steps=staging_models.ProcessingSteps(completed, total))
 
-    async def fail_saving(self, file_id: str, reason: str) -> None:
-        self._update(
+    async def fail_saving(
+        self,
+        file_id: str,
+        reason: str,
+        code: staging_models.ProcessingErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
+        self._process(
             file_id,
-            saving_status=staging_models.SavingStatus.FAILED,
-            save_error=reason,
+            stage=staging_models.ProcessingStage.SAVE,
+            status=staging_models.ProcessingStatus.FAILED,
+            error=staging_models.ProcessingFailure(
+                code=code, message=reason, problems=problems
+            ),
         )
 
     async def promote(self, file_id: str) -> None:
-        self._update(
+        self._update(file_id, promoted_at=dt.datetime.now(tz=dt.UTC))
+        self._process(
             file_id,
-            promoted_at=dt.datetime.now(tz=dt.UTC),
-            saving_status=staging_models.SavingStatus.COMPLETE,
+            stage=staging_models.ProcessingStage.SAVE,
+            status=staging_models.ProcessingStatus.COMPLETE,
+            error=None,
         )
 
 
@@ -408,7 +432,8 @@ class TestCreatingADocument:
 
         assert response.status_code == 202
         assert response.headers["Location"] == f"/guides/staging/{FILE}"
-        assert response.json()["savingStatus"] == "in_progress"
+        assert response.json()["processing"]["stage"] == "save"
+        assert response.json()["processing"]["status"] == "in_progress"
         assert response.json()["documentId"] == str(DOCUMENT)
 
     def test_once_saved_the_document_is_answered_with_the_version_it_made(self, client):
@@ -612,7 +637,8 @@ class TestFollowingTheSave:
 
         response = client.get(f"/guides/staging/{FILE}")
 
-        assert response.json()["savingStatus"] == "complete"
+        assert response.json()["processing"]["stage"] == "save"
+        assert response.json()["processing"]["status"] == "complete"
         assert response.json()["documentId"] == str(DOCUMENT)
         assert staging.staged[FILE].promoted_at is not None
 
@@ -696,16 +722,18 @@ class TestSubmittingTheSameJourneyTwice:
         staging.stage(
             document_id=DOCUMENT,
             version_id=VERSION,
-            saving_status=staging_models.SavingStatus.IN_PROGRESS,
-            save_steps_completed=12,
-            save_steps_total=74,
+            processing=staging_models.Processing(
+                stage=staging_models.ProcessingStage.SAVE,
+                status=staging_models.ProcessingStatus.IN_PROGRESS,
+                steps=staging_models.ProcessingSteps(completed=12, total=74),
+            ),
         )
 
         response = client.post("/guides", json=_request())
 
         assert response.status_code == 202
         assert response.headers["Location"] == f"/guides/staging/{FILE}"
-        assert response.json()["saveStepsCompleted"] == 12
+        assert response.json()["processing"]["steps"] == {"completed": 12, "total": 74}
         assert submitter.sent == []
 
 
@@ -718,7 +746,9 @@ class TestWhenTheSaveFails:
         [
             service.SourceRefusedError("not the bucket"),
             service.SourceMissingError("nothing there"),
-            DocumentParseError("not a .docx"),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
         ],
     )
     def test_the_failure_and_its_reason_are_recorded(
@@ -729,15 +759,18 @@ class TestWhenTheSaveFails:
         response = client.post("/guides", json=_request())
 
         assert response.status_code == 202
-        assert staging.staged[FILE].saving_status == "failed"
-        assert staging.staged[FILE].save_error == str(error)
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert staging.staged[FILE].processing.error.message == str(error)
 
     def test_nothing_is_recorded_when_the_conversion_fails(
         self, client, converts, documents, versions
     ):
         """Neither half: both records are written only after the content is stored,
         so a conversion that fails must leave no record of either."""
-        converts.side_effect = DocumentParseError("not a .docx")
+        converts.side_effect = errors.DocumentParseError(
+            "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+        )
 
         client.post("/guides", json=_request())
 
@@ -748,7 +781,9 @@ class TestWhenTheSaveFails:
         self, client, converts, documents, staging
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx"),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
             converts.return_value,
         ]
         client.post("/guides", json=_request())
@@ -756,7 +791,8 @@ class TestWhenTheSaveFails:
         response = client.post("/guides", json=_request())
 
         assert response.status_code == 202
-        assert staging.staged[FILE].saving_status == "complete"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert [record["_id"] for record in documents.documents] == [DOCUMENT]
 
     def test_a_save_that_failed_after_its_document_was_committed_is_sent_again(
@@ -774,7 +810,8 @@ class TestWhenTheSaveFails:
         assert response.status_code == 202
         assert len(submitter.sent) == 2  # noqa: PLR2004 - the first and the second
         assert [version.id for version, _ in search.indexed] == [VERSION]
-        assert staging.staged[FILE].saving_status == "complete"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert converts.call_count == 1
 
     def test_a_failed_save_sent_again_with_another_file_of_its_upload_is_finished(
@@ -794,7 +831,8 @@ class TestWhenTheSaveFails:
         )
 
         assert response.headers["Location"] == f"/guides/staging/{FILE}"
-        assert staging.staged[FILE].saving_status == "complete"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert [version.id for version, _ in search.indexed] == [VERSION]
 
 
@@ -810,8 +848,13 @@ class TestWhenTheSaveCannotBeStarted:
         response = client.post("/guides", json=_request())
 
         assert response.status_code == 503
-        assert staging.staged[FILE].saving_status == "failed"
-        assert staging.staged[FILE].save_error == "The conversion could not be started"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert (
+            staging.staged[FILE].processing.error.message
+            == "The conversion could not be started"
+        )
+        assert staging.staged[FILE].processing.error.code == "not_started"
 
     def test_it_can_be_submitted_again_once_the_queue_is_back(
         self, client, staging, submitter
@@ -823,7 +866,8 @@ class TestWhenTheSaveCannotBeStarted:
         response = client.post("/guides", json=_request())
 
         assert response.status_code == 202
-        assert staging.staged[FILE].saving_status == "complete"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
 
 
 class TestTheUploadIsTheStagedOne:
@@ -854,9 +898,9 @@ class TestTheUploadIsTheStagedOne:
     @pytest.mark.parametrize(
         "status",
         [
-            staging_models.ParsingStatus.PENDING,
-            staging_models.ParsingStatus.IN_PROGRESS,
-            staging_models.ParsingStatus.FAILED,
+            staging_models.ProcessingStatus.PENDING,
+            staging_models.ProcessingStatus.IN_PROGRESS,
+            staging_models.ProcessingStatus.FAILED,
         ],
     )
     def test_a_file_that_has_not_parsed_is_a_conflict(
@@ -932,7 +976,8 @@ class TestTheIdsAreReservedOnce:
         client.post("/guides", json=_request())
 
         assert documents.documents == []
-        assert staging.staged[FILE].saving_status == "failed"
+        processing = staging.staged[FILE].processing
+        assert (processing.stage, processing.status) == ("save", "failed")
 
 
 class TestTheStagedFileIsPromoted:
@@ -959,7 +1004,9 @@ class TestTheStagedFileIsPromoted:
     def test_not_when_the_conversion_fails(self, client, staging, converts):
         """Nothing was committed: the record keeps its ids for the next attempt, and
         is not promoted."""
-        converts.side_effect = DocumentParseError("not a .docx")
+        converts.side_effect = errors.DocumentParseError(
+            "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+        )
 
         client.post("/guides", json=_request())
 
@@ -1102,7 +1149,8 @@ class TestAddingAVersionToADocument:
 
         assert response.status_code == 202
         assert response.headers["Location"] == f"/guides/staging/{NEXT_FILE}"
-        assert response.json()["savingStatus"] == "in_progress"
+        assert response.json()["processing"]["stage"] == "save"
+        assert response.json()["processing"]["status"] == "in_progress"
 
     def test_its_progress_names_the_document(self, client, document, submitter):
         """The staging record says which document the file is saved into, while it is
@@ -1343,9 +1391,11 @@ class TestAddingAVersionToADocument:
             path=f"{NEXT_UPLOAD}/{NEXT_FILE}",
             document_id=document,
             version_id=NEXT_VERSION,
-            saving_status=staging_models.SavingStatus.IN_PROGRESS,
-            save_steps_completed=12,
-            save_steps_total=74,
+            processing=staging_models.Processing(
+                stage=staging_models.ProcessingStage.SAVE,
+                status=staging_models.ProcessingStatus.IN_PROGRESS,
+                steps=staging_models.ProcessingSteps(completed=12, total=74),
+            ),
         )
         sent = len(submitter.sent)
 
@@ -1353,14 +1403,16 @@ class TestAddingAVersionToADocument:
 
         assert response.status_code == 202
         assert response.headers["Location"] == f"/guides/staging/{NEXT_FILE}"
-        assert response.json()["saveStepsCompleted"] == 12
+        assert response.json()["processing"]["steps"] == {"completed": 12, "total": 74}
         assert len(submitter.sent) == sent
 
     def test_a_failed_save_can_be_submitted_again_and_finishes(
         self, client, document, converts, staging, versions
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx"),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
             converts.return_value,
         ]
         client.post(f"/guides/{document}/versions", json=self._next())
@@ -1368,7 +1420,8 @@ class TestAddingAVersionToADocument:
         response = client.post(f"/guides/{document}/versions", json=self._next())
 
         assert response.status_code == 202
-        assert staging.staged[NEXT_FILE].saving_status == "complete"
+        processing = staging.staged[NEXT_FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert [record["_id"] for record in versions.documents] == [
             VERSION,
             NEXT_VERSION,
@@ -1390,7 +1443,8 @@ class TestAddingAVersionToADocument:
         assert len(submitter.sent) == sent + 1
         assert converts.call_count == converted
         assert [version.id for version, _ in search.indexed] == [VERSION, NEXT_VERSION]
-        assert staging.staged[NEXT_FILE].saving_status == "complete"
+        processing = staging.staged[NEXT_FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
 
     def test_a_failed_save_sent_again_with_another_file_of_its_upload_is_finished(
         self, client, document, staging, search
@@ -1413,7 +1467,8 @@ class TestAddingAVersionToADocument:
         )
 
         assert response.headers["Location"] == f"/guides/staging/{NEXT_FILE}"
-        assert staging.staged[NEXT_FILE].saving_status == "complete"
+        processing = staging.staged[NEXT_FILE].processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert [version.id for version, _ in search.indexed] == [VERSION, NEXT_VERSION]
 
     def test_submitted_again_it_saves_no_second_version(

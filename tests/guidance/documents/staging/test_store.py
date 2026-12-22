@@ -13,9 +13,24 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.guidance.documents.staging import models, store
+from app.guidance.parsing import errors, problems
 from app.guidance.parsing import models as parsing_models
 
+UNSUPPORTED_WMF = problems.Problem(
+    code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+    severity=problems.Severity.ERROR,
+    locations=(
+        problems.Location(section_number="1", section_heading="Applying"),
+        problems.Location(section_number="3.2", section_heading="Paying"),
+    ),
+    details={"format": "wmf", "count": 2},
+)
+
 RETENTION_SECONDS = 14400
+
+REFUSED_WRITE = "The document store refused a write"
+UNEXPECTED = models.ProcessingErrorCode.UNEXPECTED
+UNSUPPORTED = models.ProcessingErrorCode.UNSUPPORTED_CONTENT
 
 
 @pytest.fixture
@@ -49,7 +64,9 @@ class TestClaim:
         assert raw_doc is not None
         assert raw_doc["_id"] == file_id
         assert raw_doc["path"] == s3_path
-        assert raw_doc["parsing_status"] == models.ParsingStatus.IN_PROGRESS.value
+        assert (
+            raw_doc["processing"]["status"] == models.ProcessingStatus.IN_PROGRESS.value
+        )
         created_at = raw_doc["created_at"].replace(tzinfo=UTC)
         updated_at = raw_doc["updated_at"].replace(tzinfo=UTC)
         assert created_at >= before
@@ -90,14 +107,14 @@ class TestMarkComplete:
         staged_document = await staging_store.get(file_id)
 
         assert staged_document is not None
-        assert staged_document.parsing_status == models.ParsingStatus.COMPLETE
+        assert staged_document.processing.status == models.ProcessingStatus.COMPLETE
         assert staged_document.title == "Guidance Scheme A"
         assert staged_document.version == "1.2"
         assert staged_document.last_modified == last_modified
         assert staged_document.document_id_link == (
             "https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1-2"
         )
-        assert staged_document.parse_error is None
+        assert staged_document.processing.error is None
 
 
 class TestMarkFailed:
@@ -106,13 +123,34 @@ class TestMarkFailed:
 
         await staging_store.claim(file_id, "scanned/corrupted.docx")
 
-        await staging_store.mark_failed(file_id, "Corrupted archive header")
+        await staging_store.mark_failed(
+            file_id, "Corrupted archive header", errors.ParseErrorCode.NOT_A_ZIP
+        )
 
         staged_document = await staging_store.get(file_id)
 
         assert staged_document is not None
-        assert staged_document.parsing_status == models.ParsingStatus.FAILED
-        assert staged_document.parse_error == "Corrupted archive header"
+        assert staged_document.processing.status == models.ProcessingStatus.FAILED
+        assert staged_document.processing.error == models.ProcessingFailure(
+            code=models.ProcessingErrorCode.NOT_A_ZIP,
+            message="Corrupted archive header",
+        )
+
+    async def test_keeps_every_problem_found(self, staging_store):
+        file_id = f"test-file-problems-{uuid.uuid4()}"
+        await staging_store.claim(file_id, "scanned/pictures.docx")
+
+        await staging_store.mark_failed(
+            file_id,
+            "The guide has pictures...",
+            errors.ParseErrorCode.UNSUPPORTED_CONTENT,
+            (UNSUPPORTED_WMF,),
+        )
+
+        staged_document = await staging_store.get(file_id)
+
+        assert staged_document is not None
+        assert staged_document.processing.error.problems == (UNSUPPORTED_WMF,)
 
 
 class TestGet:
@@ -125,7 +163,7 @@ class TestGet:
         assert staged_document is not None
         assert staged_document.file_id == file_id
         assert staged_document.path == "scanned/get.docx"
-        assert staged_document.parsing_status == models.ParsingStatus.IN_PROGRESS
+        assert staged_document.processing.status == models.ProcessingStatus.IN_PROGRESS
 
     async def test_returns_none_when_not_found(self, staging_store):
         staged_document = await staging_store.get("non-existent-id")
@@ -232,7 +270,9 @@ class TestReserveIds:
         file_id = f"reserve-{uuid.uuid4()}"
         await staging_store.claim(file_id, f"upload/{file_id}")
         if failed:
-            await staging_store.mark_failed(file_id, "not a .docx")
+            await staging_store.mark_failed(
+                file_id, "not a .docx", errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            )
 
         assert await staging_store.reserve_ids(file_id) is None
         raw = await mongo_database[store.COLLECTION_NAME].find_one({"_id": file_id})
@@ -280,8 +320,12 @@ class TestSaving:
 
         staged = await staging_store.get(file_id)
         assert started is True
-        assert staged.saving_status == models.SavingStatus.IN_PROGRESS
-        assert staged.save_steps_completed == 0
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.IN_PROGRESS,
+        )
+        assert staged.processing.steps.completed == 0
 
     async def test_a_save_already_under_way_is_not_started_again(self, staging_store):
         file_id = f"save-{uuid.uuid4()}"
@@ -312,10 +356,10 @@ class TestSaving:
         file_id = f"save-{uuid.uuid4()}"
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         assert await staging_store.start_saving(file_id) is True
-        assert (await staging_store.get(file_id)).save_error is None
+        assert (await staging_store.get(file_id)).processing.error is None
 
     async def _with_no_update_for(
         self, mongo_database, file_id: str, age: timedelta
@@ -340,9 +384,13 @@ class TestSaving:
 
         staged = await staging_store.get(file_id)
         assert started is True
-        assert staged.saving_status == models.SavingStatus.IN_PROGRESS
-        assert staged.save_steps_completed == 0
-        assert staged.save_steps_total is None
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.IN_PROGRESS,
+        )
+        assert staged.processing.steps.completed == 0
+        assert staged.processing.steps.total is None
         assert staged.document_id == before.document_id
         assert staged.version_id == before.version_id
 
@@ -396,18 +444,40 @@ class TestSaving:
         await staging_store.record_save_progress(file_id, 12, 74)
 
         staged = await staging_store.get(file_id)
-        assert (staged.save_steps_completed, staged.save_steps_total) == (12, 74)
+        assert (staged.processing.steps.completed, staged.processing.steps.total) == (
+            12,
+            74,
+        )
 
     async def test_a_failed_save_keeps_its_reason(self, staging_store):
         file_id = f"save-{uuid.uuid4()}"
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
 
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         staged = await staging_store.get(file_id)
-        assert staged.saving_status == models.SavingStatus.FAILED
-        assert staged.save_error == "The document store refused a write"
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.FAILED,
+        )
+        assert staged.processing.error.message == REFUSED_WRITE
+        assert staged.processing.error.code == UNEXPECTED
+
+    async def test_starting_a_save_again_clears_its_error(self, staging_store):
+        file_id = f"save-{uuid.uuid4()}"
+        await self._reserved(staging_store, file_id)
+        await staging_store.start_saving(file_id)
+        await staging_store.fail_saving(
+            file_id, "The guide has pictures...", UNSUPPORTED
+        )
+
+        await staging_store.start_saving(file_id)
+
+        staged = await staging_store.get(file_id)
+
+        assert staged.processing.error is None
 
     async def test_starting_a_save_keeps_its_record_for_the_retention_again(
         self, staging_store, mongo_database
@@ -437,11 +507,15 @@ class TestSaving:
         await staging_store.start_saving(file_id)
         await staging_store.promote(file_id)
 
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         staged = await staging_store.get(file_id)
-        assert staged.saving_status == models.SavingStatus.COMPLETE
-        assert staged.save_error is None
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.COMPLETE,
+        )
+        assert staged.processing.error is None
 
     async def test_a_save_completed_after_an_overlapping_delivery_failed_has_no_error(
         self, staging_store
@@ -450,13 +524,17 @@ class TestSaving:
         file_id = f"save-{uuid.uuid4()}"
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         await staging_store.promote(file_id)
 
         staged = await staging_store.get(file_id)
-        assert staged.saving_status == models.SavingStatus.COMPLETE
-        assert staged.save_error is None
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.COMPLETE,
+        )
+        assert staged.processing.error is None
 
     async def test_promoting_the_file_marks_its_save_complete(self, staging_store):
         file_id = f"save-{uuid.uuid4()}"
@@ -466,5 +544,116 @@ class TestSaving:
         await staging_store.promote(file_id)
 
         staged = await staging_store.get(file_id)
-        assert staged.saving_status == models.SavingStatus.COMPLETE
+        processing = staged.processing
+        assert (processing.stage, processing.status) == (
+            "save",
+            models.ProcessingStatus.COMPLETE,
+        )
         assert staged.promoted_at is not None
+
+    async def test_a_failed_save_keeps_the_problems_found(self, staging_store):
+        file_id = f"save-{uuid.uuid4()}"
+        await self._reserved(staging_store, file_id)
+        await staging_store.start_saving(file_id)
+
+        await staging_store.fail_saving(
+            file_id, "The guide has pictures...", UNSUPPORTED, (UNSUPPORTED_WMF,)
+        )
+
+        staged = await staging_store.get(file_id)
+        assert staged.processing.error.problems == (UNSUPPORTED_WMF,)
+
+
+class TestARecordWrittenBeforeProcessingWasKept:
+    @pytest.fixture
+    def stage(self, mongo_database):
+        async def _stage(age: timedelta = timedelta(), **fields) -> str:
+            file_id = f"legacy-{uuid.uuid4()}"
+            now = datetime.now(UTC)
+            await mongo_database[store.COLLECTION_NAME].insert_one(
+                {
+                    "_id": file_id,
+                    "path": f"upload/{file_id}",
+                    "created_at": now - age,
+                    "updated_at": now - age,
+                    "expires_at": now + timedelta(hours=1),
+                    "parsing_status": "complete",
+                    **fields,
+                }
+            )
+            return file_id
+
+        return _stage
+
+    @pytest.fixture
+    def stage_saving(self, stage):
+        async def _stage_saving(status: str, age: timedelta = timedelta()) -> str:
+            return await stage(
+                age,
+                document_id=uuid.uuid7(),
+                version_id=uuid.uuid7(),
+                saving_status=status,
+                save_steps_completed=1,
+                save_steps_total=3,
+                save_error=REFUSED_WRITE if status == "failed" else None,
+            )
+
+        return _stage_saving
+
+    async def test_parsed_can_be_submitted(self, staging_store, stage):
+        file_id = await stage()
+
+        reserved = await staging_store.reserve_ids(file_id)
+        started = await staging_store.start_saving(file_id)
+
+        assert reserved.document_id is not None
+        assert started is True
+
+    async def test_not_parsed_has_no_ids_reserved(self, staging_store, stage):
+        file_id = await stage(parsing_status="failed", parse_error="not a .docx")
+
+        assert await staging_store.reserve_ids(file_id) is None
+
+    @pytest.mark.parametrize(
+        ("status", "age", "expected"),
+        [
+            ("failed", timedelta(), True),
+            ("in_progress", timedelta(), False),
+            ("in_progress", timedelta(minutes=11), True),
+            ("complete", timedelta(hours=1), False),
+        ],
+        ids=["failed", "under way", "stale", "finished"],
+    )
+    async def test_its_save_starts_again_only_if_failed_or_stale(
+        self, staging_store, stage_saving, status, age, expected
+    ):
+        file_id = await stage_saving(status, age)
+
+        assert await staging_store.start_saving(file_id) is expected
+
+    async def test_its_save_under_way_can_be_followed_to_its_end(
+        self, staging_store, stage_saving
+    ):
+        file_id = await stage_saving("in_progress")
+
+        await staging_store.record_save_progress(file_id, 2, 3)
+        following = await staging_store.get(file_id)
+        await staging_store.promote(file_id)
+        finished = await staging_store.get(file_id)
+
+        assert following.processing == models.Processing(
+            models.ProcessingStage.SAVE,
+            models.ProcessingStatus.IN_PROGRESS,
+            steps=models.ProcessingSteps(completed=2, total=3),
+        )
+        assert finished.processing.status == models.ProcessingStatus.COMPLETE
+
+    async def test_its_finished_save_stays_complete_when_a_delivery_fails(
+        self, staging_store, stage_saving
+    ):
+        file_id = await stage_saving("complete")
+
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
+
+        staged = await staging_store.get(file_id)
+        assert staged.processing.status == models.ProcessingStatus.COMPLETE

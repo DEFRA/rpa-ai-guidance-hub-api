@@ -7,24 +7,42 @@ from enum import StrEnum
 from typing import Any
 
 from app.guidance import ids
+from app.guidance.parsing import problems
 
 
-class ParsingStatus(StrEnum):
+class ProcessingStage(StrEnum):
+    PARSE = "parse"
+    SAVE = "save"
+
+
+class ProcessingStatus(StrEnum):
+    """How far the stage a file is at has got."""
+
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETE = "complete"
     FAILED = "failed"
 
 
-class SavingStatus(StrEnum):
-    """How far saving the document this file converts into has got.
+class ProcessingErrorCode(StrEnum):
+    # These have the same values as ParseErrorCode, which either stage records them from.
+    NOT_A_ZIP = "not_a_zip"
+    NOT_AN_OFFICE_PACKAGE = "not_an_office_package"
+    NOT_A_WORD_DOCUMENT = "not_a_word_document"
+    MALFORMED_XML = "malformed_xml"
+    UNSUPPORTED_CONTENT = "unsupported_content"
 
-    None on a record means no save has been started.
-    """
+    SOURCE_REFUSED = "source_refused"
+    SOURCE_MISSING = "source_missing"
+    MISFILED_VERSION = "misfiled_version"
+    OVERTAKEN_VERSION = "overtaken_version"
+    CONTENT_MISSING = "content_missing"
+    INDEX_REFUSED = "index_refused"
+    NOT_STARTED = "not_started"
 
-    IN_PROGRESS = "in_progress"
-    COMPLETE = "complete"
-    FAILED = "failed"
+    # Any other failure, recorded once SQS has no delivery left to try, or one recorded
+    # before failures had codes.
+    UNEXPECTED = "unexpected"
 
 
 @dataclass(frozen=True)
@@ -36,9 +54,119 @@ class UploadedDocument:
 
 
 @dataclass(frozen=True)
+class ProcessingSteps:
+    """A save's steps: one write per picture and one for the Markdown."""
+
+    completed: int
+    # None until the save has read the file, and so knows how many there are.
+    total: int | None = None
+
+    def to_document(self) -> dict[str, Any]:
+        return {"completed": self.completed, "total": self.total}
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> ProcessingSteps:
+        return cls(completed=document["completed"], total=document["total"])
+
+
+@dataclass(frozen=True)
+class ProcessingFailure:
+    """Why a stage failed, with the problems found in the file, if those are why."""
+
+    code: ProcessingErrorCode
+    message: str
+    problems: tuple[problems.Problem, ...] = ()
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "code": self.code.value,
+            "message": self.message,
+            "problems": [problem.to_document() for problem in self.problems],
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> ProcessingFailure:
+        return cls(
+            code=ProcessingErrorCode(document["code"]),
+            message=document["message"],
+            problems=tuple(
+                problems.Problem.from_document(problem)
+                for problem in document["problems"]
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class Processing:
+    """The stage a file is at. It is parsed, then saved as a document once a user
+    submits it, so being at the save stage means its parse completed."""
+
+    stage: ProcessingStage
+    status: ProcessingStatus
+    steps: ProcessingSteps | None = None
+    error: ProcessingFailure | None = None
+
+    @property
+    def is_parsed(self) -> bool:
+        return (
+            self.stage == ProcessingStage.SAVE
+            or self.status == ProcessingStatus.COMPLETE
+        )
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "stage": self.stage.value,
+            "status": self.status.value,
+            "steps": self.steps.to_document() if self.steps else None,
+            "error": self.error.to_document() if self.error else None,
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> Processing:
+        steps = document.get("steps")
+        error = document.get("error")
+
+        return cls(
+            stage=ProcessingStage(document["stage"]),
+            status=ProcessingStatus(document["status"]),
+            steps=ProcessingSteps.from_document(steps) if steps else None,
+            error=ProcessingFailure.from_document(error) if error else None,
+        )
+
+    @classmethod
+    def from_legacy_document(cls, document: Mapping[str, Any]) -> Processing:
+        """Read a staging record written before `processing` was kept, which has a
+        status, and an error with no code, for each stage."""
+        saving_status = document.get("saving_status")
+        if saving_status is None:
+            stage, status = ProcessingStage.PARSE, document["parsing_status"]
+            message = document.get("parse_error")
+        else:
+            stage, status = ProcessingStage.SAVE, saving_status
+            message = document.get("save_error")
+
+        completed = document.get("save_steps_completed")
+
+        return cls(
+            stage=stage,
+            status=ProcessingStatus(status),
+            steps=(
+                ProcessingSteps(completed, document.get("save_steps_total"))
+                if completed is not None
+                else None
+            ),
+            error=(
+                ProcessingFailure(ProcessingErrorCode.UNEXPECTED, message)
+                if message is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class StagedDocument:
     file_id: ids.FileId
-    parsing_status: ParsingStatus
+    processing: Processing
     path: str
     created_at: datetime
     updated_at: datetime
@@ -47,24 +175,17 @@ class StagedDocument:
     last_modified: datetime | None = None
     # The link to the document by its SharePoint Document ID, if the file has one.
     document_id_link: str | None = None
-    parse_error: str | None = None
     # The ids a document made from this file is stored under, reserved the first
     # time it is created and reused by every attempt after (see store.reserve_ids).
     document_id: ids.DocumentId | None = None
     version_id: ids.VersionId | None = None
     # When the document made from this file was committed (see store.promote).
     promoted_at: datetime | None = None
-    # Saving that document: started once (see store.start_saving), counted in steps -
-    # one write per picture and one for the Markdown - and finished or failed.
-    saving_status: SavingStatus | None = None
-    save_steps_completed: int | None = None
-    save_steps_total: int | None = None
-    save_error: str | None = None
 
     def to_document(self) -> dict[str, Any]:
         return {
             "_id": self.file_id,
-            "parsing_status": self.parsing_status.value,
+            "processing": self.processing.to_document(),
             "path": self.path,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -72,14 +193,9 @@ class StagedDocument:
             "version": self.version,
             "last_modified": self.last_modified,
             "document_id_link": self.document_id_link,
-            "parse_error": self.parse_error,
             "document_id": self.document_id,
             "version_id": self.version_id,
             "promoted_at": self.promoted_at,
-            "saving_status": self.saving_status.value if self.saving_status else None,
-            "save_steps_completed": self.save_steps_completed,
-            "save_steps_total": self.save_steps_total,
-            "save_error": self.save_error,
         }
 
     @classmethod
@@ -106,9 +222,15 @@ class StagedDocument:
         if isinstance(last_modified, datetime) and last_modified.tzinfo is None:
             last_modified = last_modified.replace(tzinfo=UTC)
 
+        processing = (
+            Processing.from_document(document["processing"])
+            if "processing" in document
+            else Processing.from_legacy_document(document)
+        )
+
         return cls(
             file_id=document["_id"],
-            parsing_status=ParsingStatus(document["parsing_status"]),
+            processing=processing,
             path=document["path"],
             created_at=created_at,
             updated_at=updated_at,
@@ -116,16 +238,7 @@ class StagedDocument:
             version=document.get("version", None),
             last_modified=last_modified,
             document_id_link=document.get("document_id_link", None),
-            parse_error=document.get("parse_error", None),
             document_id=document.get("document_id", None),
             version_id=document.get("version_id", None),
             promoted_at=promoted_at,
-            saving_status=(
-                SavingStatus(document["saving_status"])
-                if document.get("saving_status")
-                else None
-            ),
-            save_steps_completed=document.get("save_steps_completed"),
-            save_steps_total=document.get("save_steps_total"),
-            save_error=document.get("save_error"),
         )

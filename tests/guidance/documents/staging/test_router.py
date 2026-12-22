@@ -261,7 +261,10 @@ class TestGetStagedDocument:
         last_modified = datetime(2026, 3, 4, 10, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="guide-123",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             path="scanned/guide.docx",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
@@ -269,7 +272,6 @@ class TestGetStagedDocument:
             version="1.5",
             last_modified=last_modified,
             document_id_link="https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1",
-            parse_error=None,
         )
         staging_store.records["guide-123"] = staged_document
 
@@ -278,25 +280,31 @@ class TestGetStagedDocument:
         assert response.status_code == 200
         data = response.json()
         assert data["fileId"] == "guide-123"
-        assert data["parsingStatus"] == "complete"
+        assert data["processing"]["status"] == "complete"
         assert data["title"] == "Grant Application Guide"
         assert data["version"] == "1.5"
         assert data["lastModified"] == "2026-03-04T10:00:00Z"
         assert data["documentIdLink"] == (
             "https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1"
         )
-        assert data["parsingError"] is None
+        assert data["processing"]["error"] is None
 
     def test_returns_failed_document_with_parsing_error(
         self, client, staging_store: staging_store_fake.InMemoryStagingStore
     ):
         staged_document = models.StagedDocument(
             file_id="guide-failed",
-            parsing_status=models.ParsingStatus.FAILED,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.NOT_A_ZIP,
+                    message="Invalid docx document",
+                ),
+            ),
             path="scanned/guide.docx",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
-            parse_error="Invalid docx document",
         )
         staging_store.records["guide-failed"] = staged_document
 
@@ -305,15 +313,22 @@ class TestGetStagedDocument:
         assert response.status_code == 200
         data = response.json()
         assert data["fileId"] == "guide-failed"
-        assert data["parsingStatus"] == "failed"
-        assert data["parsingError"] == "Invalid docx document"
+        assert data["processing"]["status"] == "failed"
+        assert data["processing"]["error"] == {
+            "code": "not_a_zip",
+            "message": "Invalid docx document",
+            "problems": [],
+        }
 
     def test_returns_the_document_converted_from_the_file_once_committed(
         self, client, staging_store: staging_store_fake.InMemoryStagingStore
     ):
         staging_store.records["guide-converted"] = models.StagedDocument(
             file_id="guide-converted",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             path="upload-1/guide-converted",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
@@ -334,7 +349,10 @@ class TestGetStagedDocument:
     ):
         staging_store.records["guide-converting"] = models.StagedDocument(
             file_id="guide-converting",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             path="upload-1/guide-converting",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),

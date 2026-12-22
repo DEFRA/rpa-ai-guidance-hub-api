@@ -10,7 +10,6 @@ versions (see `records`).
 
 from __future__ import annotations
 
-import mimetypes
 from logging import getLogger
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -34,6 +33,7 @@ from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import schemas as staging_schemas
 from app.guidance.documents.staging import store as staging_store
+from app.guidance.parsing import images
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
@@ -47,9 +47,6 @@ MAX_PAGE_SIZE = 100
 # A picture is named by a digest and an extension: no separators, so no way out of
 # the assets directory.
 ASSET_NAME = r"^[A-Za-z0-9]+\.[A-Za-z0-9]+$"
-
-# Only these are served as assets, matching what the front end will pass on.
-ALLOWED_ASSET_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 Database = Annotated[
     "pymongo.asynchronous.database.AsyncDatabase", fastapi.Depends(mongo.get_db)
@@ -428,8 +425,8 @@ async def read_asset(
     The Markdown says `../assets/<name>`; this is where `<name>` is fetched from.
     Pictures belong to the document, so every version shares them.
     """
-    media_type = mimetypes.guess_type(name)[0]
-    if media_type not in ALLOWED_ASSET_MEDIA_TYPES:
+    media_type = images.supported_media_type(name)
+    if media_type is None:
         raise fastapi.HTTPException(
             status_code=fastapi.status.HTTP_404_NOT_FOUND, detail=f"No asset {name}"
         )
@@ -508,10 +505,10 @@ async def _reserved(
             detail=f"File {source.file_id} is not part of upload {source.upload_id}",
         )
 
-    if staged.parsing_status != staging_models.ParsingStatus.COMPLETE:
+    if not staged.processing.is_parsed:
         raise fastapi.HTTPException(
             status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail=f"File {source.file_id} is {staged.parsing_status}, not parsed",
+            detail=f"File {source.file_id} is {staged.processing.status}, not parsed",
         )
 
     reserved = await staging.reserve_ids(source.file_id, document_id)
@@ -584,7 +581,12 @@ async def _sent(
         await submitter.submit(job)
     except Exception as unsent:
         logger.exception("Could not send the conversion of file %s", job.file_id)
-        await staging.fail_saving(job.file_id, "The conversion could not be started")
+        await staging.fail_saving(
+            job.file_id,
+            "The conversion could not be started",
+            staging_models.ProcessingErrorCode.NOT_STARTED,
+        )
+
         raise fastapi.HTTPException(
             status_code=fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The conversion could not be started; try again",
