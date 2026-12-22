@@ -110,10 +110,8 @@ validates it at startup.
 | `AWS_REGION` | no | AWS region, shared with the other AWS services | `eu-west-2` |
 | `CLAUDE_SONNET_MODEL_CONFIG` | yes | Bedrock model configuration | `anthropic.claude-sonnet-4-6,arn:aws:bedrock:eu-west-2:123456789012:application-inference-profile/fake-profile-test` |
 
-In CDP, the platform provides AWS credentials to the container, and boto3 finds them by itself. Do
-not set `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` there, as secrets or as config: static keys
-would be used instead of the container's credentials. The dummy values in `.env.example` are for
-local development only.
+Do not set static AWS keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) in CDP. For local
+credentials, see [Setup & Configuration](#setup--configuration).
 
 The `CLAUDE_SONNET_MODEL_CONFIG` format is: `model_id,inference_profile[,guardrail_id:guardrail_version]`
 
@@ -231,6 +229,10 @@ See the `Dockerfile` and `compose.yml` for details
 Follow the convention below for environment variables and secrets in local development.
 
 **Environment variables:** `.env` file in the project root.
+
+**AWS credentials:** The dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env.example` are enough for Floci. If you are using Bedrock, set one of these in `.env`:
+- `AWS_BEARER_TOKEN_BEDROCK`, a Bedrock API key
+- real AWS credentials. Remove `AWS_BEARER_TOKEN_BEDROCK`, which is used instead of them if it is set
 
 **Compose directory:** The `compose/` directory contains helper scripts and environment configurations:
 - `compose/floci/start.d/10-setup-resources.sh` - This script is used to set up the necessary AWS resources in the local Floci environment. It runs when the Floci container starts, ensuring that your local AWS environment is ready for development.
