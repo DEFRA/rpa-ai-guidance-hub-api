@@ -1,3 +1,4 @@
+import re
 from logging import getLogger
 
 import fastapi
@@ -45,7 +46,9 @@ async def get_mongo_client() -> pymongo.AsyncMongoClient:
                 connectTimeoutMS=CONNECT_TIMEOUT_MS,
             )
 
-        logger.info("Testing MongoDB connection to %s", config.mongo_uri)
+        logger.info(
+            "Testing MongoDB connection to %s", _loggable_hosts(config.mongo_uri)
+        )
         await check_connection(client)
     return client
 
@@ -64,7 +67,24 @@ async def get_db(
 async def check_connection(client: pymongo.AsyncMongoClient) -> None:
     database = await get_db(client)
     response = await database.command("ping")
-    logger.info("MongoDB PING %s", response)
+    logger.info("MongoDB PING ok=%s", response.get("ok"))
+
+
+def _loggable_hosts(uri: str | None) -> str:
+    """The hostnames in a MongoDB URI, and nothing else from it."""
+    if not uri:
+        return pymongo.AsyncMongoClient.HOST
+
+    after_scheme = uri.partition("://")[2] or uri
+    authority, *rest = re.split(r"[/?#]", after_scheme, maxsplit=1)
+
+    # An unescaped "/", "?" or "#" in a password ends the authority early, so what
+    # looks like the host may be part of the credentials.
+    if rest and "@" in rest[0]:
+        return "unknown host"
+
+    hosts = authority.rpartition("@")[2].split(",")
+    return ", ".join(re.sub(r":\d*$", "", host) for host in hosts)
 
 
 async def _ensure_indexes(db: pymongo.asynchronous.database.AsyncDatabase) -> None:

@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from app import config as app_config
@@ -94,3 +96,57 @@ async def test_get_db(mocker):
     result2 = await mongo.get_db(mock_client)
     assert result2 == mock_db
     assert mock_client.get_database.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("uri", "hosts"),
+    [
+        ("mongodb://localhost:27017", "localhost"),
+        ("mongodb://user:secret@db.example:27017/admin?w=majority", "db.example"),
+        ("mongodb+srv://user:secret@cluster.example/?tls=true", "cluster.example"),
+        ("mongodb+srv://cluster.example", "cluster.example"),
+        (
+            "mongodb://user:secret@a.example:27017,b.example:27018,c.example/?w=1",
+            "a.example, b.example, c.example",
+        ),
+        ("mongodb://user:p%40ss%2Fword@db.example/", "db.example"),
+        ("mongodb://user:secret@db.example?authSource=admin", "db.example"),
+        ("mongodb://user:secret@[::1]:27017/", "[::1]"),
+        ("db.example:27017", "db.example"),
+        (None, "localhost"),
+    ],
+)
+def test_loggable_hosts(uri, hosts):
+    assert mongo._loggable_hosts(uri) == hosts
+
+
+@pytest.mark.parametrize("password", ["se/cret", "se?cret", "se#cret", "p@ss/cret"])
+def test_loggable_hosts_gives_up_on_an_unescaped_password(password):
+    uri = f"mongodb://user:{password}@db.example/"
+
+    assert mongo._loggable_hosts(uri) == "unknown host"
+
+
+async def test_connecting_logs_only_the_hosts_and_the_ping_ok(mocker, caplog):
+    mock_config = mocker.Mock()
+    mock_config.mongo_uri = (
+        "mongodb://some-user:secret@a.example:27017,b.example/?authSource=some-source"
+    )
+    mocker.patch("app.config.get_config", return_value=mock_config)
+
+    mock_client_cls = mocker.patch("app.common.mongo.pymongo.AsyncMongoClient")
+    mock_db = mocker.MagicMock()
+    mock_client_cls.return_value.get_database.return_value = mock_db
+    mock_db.command = mocker.AsyncMock(
+        return_value={"ok": 1.0, "$clusterTime": "cluster-detail"}
+    )
+    mock_db[store.COLLECTION_NAME].create_index = mocker.AsyncMock()
+
+    with caplog.at_level(logging.INFO):
+        await mongo.get_mongo_client()
+
+    assert "Testing MongoDB connection to a.example, b.example" in caplog.messages
+    assert "MongoDB PING ok=1.0" in caplog.messages
+
+    for private in ("some-user", "secret", "some-source", "cluster-detail"):
+        assert private not in caplog.text

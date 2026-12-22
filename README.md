@@ -101,14 +101,19 @@ The `.env` file holds *host-side* values (for example `FLOCI_ENDPOINT_URL=http:/
 
 #### Bedrock Configuration
 
-The application uses AWS Bedrock for LLM access. The following environment variables are required:
+Bedrock is set up but not in use: this service does not call it, or any other LLM, so it sends no
+guide content to a model. `CLAUDE_SONNET_MODEL_CONFIG` is still required, because `AppConfig`
+validates it at startup.
 
-| Variable | Description | Example |
-| --- | --- | --- |
-| `AWS_REGION` | AWS region for Bedrock service | `eu-west-2` |
-| `AWS_ACCESS_KEY_ID` | AWS access key ID | Set via CDP secrets |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret access key | Set via CDP secrets |
-| `CLAUDE_SONNET_MODEL_CONFIG` | Bedrock model configuration | `anthropic.claude-sonnet-4-6,arn:aws:bedrock:eu-west-2:123456789012:application-inference-profile/fake-profile-test` |
+| Variable | Required | Description | Example |
+| --- | --- | --- | --- |
+| `AWS_REGION` | no | AWS region, shared with the other AWS services | `eu-west-2` |
+| `CLAUDE_SONNET_MODEL_CONFIG` | yes | Bedrock model configuration | `anthropic.claude-sonnet-4-6,arn:aws:bedrock:eu-west-2:123456789012:application-inference-profile/fake-profile-test` |
+
+In CDP, the platform provides AWS credentials to the container, and boto3 finds them by itself. Do
+not set `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` there, as secrets or as config: static keys
+would be used instead of the container's credentials. The dummy values in `.env.example` are for
+local development only.
 
 The `CLAUDE_SONNET_MODEL_CONFIG` format is: `model_id,inference_profile[,guardrail_id:guardrail_version]`
 
