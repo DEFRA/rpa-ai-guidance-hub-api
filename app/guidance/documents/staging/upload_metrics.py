@@ -19,8 +19,7 @@ REJECTED_METRIC = "UploadRejected"
 PARSE_METRIC = "UploadParse"
 # How long a check took, of those that found a document.
 PARSE_DURATION_METRIC = "UploadParseDuration"
-# Each problem a parse found, by `Code`, `Severity`, `Stage` and, for a picture,
-# `Format`. Counted at conversion too, where it means the upload's check missed it.
+# Counted at conversion too, where it means the upload's check missed the problem.
 PROBLEM_METRIC = "ParseProblem"
 
 
@@ -54,7 +53,6 @@ class Parse(enum.StrEnum):
     PARSED = "parsed"
     # Not a Word document.
     INVALID = "invalid"
-    # A Word document, holding content the hub cannot show.
     UNSUPPORTED = "unsupported"
     # The check itself failed (S3 or MongoDB, say), so the upload is left unchecked.
     ERROR = "error"
@@ -65,7 +63,6 @@ class Stage(enum.StrEnum):
     CONVERSION = "conversion"
 
 
-# The formats a picture problem is counted under; any other is `other`.
 _PICTURE_FORMATS = frozenset({"emf", "wmf"})
 
 

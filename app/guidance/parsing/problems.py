@@ -1,10 +1,5 @@
 """What a parse found wrong with a guide, and where.
 
-A problem is generic so that each new check adds a code rather than a shape: `code`
-says what is wrong, `details` holds what only that code has, and `locations` says
-where in the guide to look. An `ERROR` fails the upload; a `WARNING` would be stored
-on a parse that succeeds.
-
 Every problem is collected before any is raised, so a maintainer fixes them all in
 one go rather than one per upload.
 """
@@ -20,7 +15,6 @@ from app.guidance.parsing import models
 
 
 class ProblemCode(enum.StrEnum):
-    # A picture in a format browsers cannot show: EMF or WMF.
     UNSUPPORTED_PICTURE = "unsupported_picture"
 
 
@@ -31,8 +25,6 @@ class Severity(enum.StrEnum):
 
 @dataclass(frozen=True)
 class Location:
-    """Where in the guide a problem is: the section, and the text if there is any."""
-
     section_number: str
     section_heading: str
     excerpt: str | None = None
@@ -92,7 +84,7 @@ _FIX = "Save each picture as a PNG or JPEG and insert it again."
 
 
 def unsupported_pictures(sections: list[models.MarkdownSection]) -> list[Problem]:
-    """One problem for each unsupported format the guide's pictures are in.
+    """One problem for each unsupported format.
 
     Only the pictures a section kept are looked at: one in a block dropped ahead of
     the first heading, such as a cover logo, is never shown, so it is no problem.
@@ -127,7 +119,6 @@ def _unsupported_format(image: models.Image) -> str | None:
 
 
 def _locations(sections: list[models.MarkdownSection]) -> tuple[Location, ...]:
-    """Each section once, in document order, however many pictures it holds."""
     return tuple(
         Location(section_number=section.number, section_heading=section.heading)
         for section in _unique(sections)
@@ -152,11 +143,8 @@ def errors_in(problems: list[Problem]) -> list[Problem]:
 
 
 def summary(problems: list[Problem]) -> str:
-    """The problems in plain English, for a maintainer to act on.
-
-    Written for unsupported pictures, the only problem there is yet. The UI is to say
-    this itself from the codes; until it does, this is what it shows.
-    """
+    # Worded for unsupported pictures, the only problem there is yet. The UI shows this
+    # until it words problems itself from their codes.
     lines = ["The guide has pictures in a format the hub cannot show."]
 
     for problem in problems:

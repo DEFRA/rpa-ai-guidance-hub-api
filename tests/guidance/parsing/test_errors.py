@@ -1,5 +1,3 @@
-"""Every way a file can fail to parse says why with a code, not only a message."""
-
 from collections.abc import Callable
 
 import pytest

@@ -57,7 +57,6 @@ class TestProblem:
     def test_a_picture_is_counted_by_its_format(
         self, counted, picture_format, counted_as
     ):
-        """A format is read from the file, so only known ones become dimensions."""
         found = problems.Problem(
             code=problems.ProblemCode.UNSUPPORTED_PICTURE,
             severity=problems.Severity.ERROR,

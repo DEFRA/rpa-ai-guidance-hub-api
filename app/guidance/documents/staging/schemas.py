@@ -104,26 +104,19 @@ class UploadCallbackPayload(pydantic.BaseModel):
 
 
 class LocationResponse(pydantic.BaseModel):
-    """Where in the guide a problem is."""
-
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     section_number: str
     section_heading: str
-    # The text the problem is about, for a problem that is about some.
     excerpt: str | None = None
 
 
 class ProblemResponse(pydantic.BaseModel):
-    """One thing wrong with the guide: what, how bad, and where."""
-
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     code: problems.ProblemCode
-    # An error fails the upload; a warning does not.
     severity: problems.Severity
     locations: list[LocationResponse]
-    # What only this code has: for an unsupported picture, its format and count.
     details: dict[str, str | int]
 
     @classmethod
@@ -149,10 +142,7 @@ class StagedDocumentResponse(pydantic.BaseModel):
     file_id: ids.FileId
     parsing_status: models.ParsingStatus
     parsing_error: str | None = None
-    # The reason the parse failed. Null unless the parse failed.
     parsing_error_code: errors.ParseErrorCode | None = None
-    # What the parse found wrong, each with where it is: empty unless it failed on
-    # content the hub cannot show.
     parsing_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
     title: str | None = None
     version: str | None = None
@@ -170,7 +160,6 @@ class StagedDocumentResponse(pydantic.BaseModel):
     save_steps_completed: int | None = None
     save_steps_total: int | None = None
     save_error: str | None = None
-    # The reason the save failed. Null unless the save failed.
     save_error_code: models.SaveErrorCode | None = None
     save_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
 

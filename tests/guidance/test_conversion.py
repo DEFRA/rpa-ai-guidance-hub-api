@@ -731,7 +731,6 @@ class TestAFailureRetryingCannotFix:
         assert staged.save_error_code == code
 
     def test_every_kind_has_a_code(self):
-        """So a new unfixable error cannot be added without saying what to record."""
         assert set(conversion._UNFIXABLE) == {  # noqa: SLF001
             errors.DocumentParseError,
             service.SourceRefusedError,
@@ -759,8 +758,6 @@ class TestAFailureRetryingCannotFix:
     async def test_includes_a_guide_holding_pictures_it_cannot_show(
         self, handler, body, job, staging, mocker
     ):
-        """Read for real: the upload's check should have refused it, so the save
-        records where the pictures are too, and counts that it got this far."""
         mocker.patch.object(
             store,
             "read",

@@ -565,7 +565,6 @@
         "type": "object"
       },
       "LocationResponse": {
-        "description": "Where in the guide a problem is.",
         "properties": {
           "excerpt": {
             "anyOf": [
@@ -845,7 +844,6 @@
         "type": "object"
       },
       "ParseErrorCode": {
-        "description": "The reason a file could not be parsed.",
         "enum": [
           "not_a_zip",
           "not_an_office_package",
@@ -1252,7 +1250,6 @@
         "type": "string"
       },
       "ProblemResponse": {
-        "description": "One thing wrong with the guide: what, how bad, and where.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ProblemCode"
@@ -1472,7 +1469,6 @@
         "type": "object"
       },
       "SaveErrorCode": {
-        "description": "The reason a save failed.",
         "enum": [
           "not_a_zip",
           "not_an_office_package",

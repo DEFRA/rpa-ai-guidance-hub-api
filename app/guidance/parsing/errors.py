@@ -8,21 +8,15 @@ from app.guidance.parsing import problems as parse_problems
 
 
 class ParseErrorCode(enum.StrEnum):
-    """The reason a file could not be parsed."""
-
     NOT_A_ZIP = "not_a_zip"
     NOT_AN_OFFICE_PACKAGE = "not_an_office_package"
     NOT_A_WORD_DOCUMENT = "not_a_word_document"
     MALFORMED_XML = "malformed_xml"
-    # A Word document holding content the hub cannot show: see its problems.
     UNSUPPORTED_CONTENT = "unsupported_content"
 
 
 class DocumentParseError(Exception):
-    """Raised when a source file cannot be read as a Word (.docx) package.
-
-    `code` says why, set where it is raised, so nothing has to read the message.
-    """
+    """Raised when a source file cannot be read as a Word (.docx) package."""
 
     def __init__(self, message: str, *, code: ParseErrorCode) -> None:
         super().__init__(message)
@@ -30,10 +24,7 @@ class DocumentParseError(Exception):
 
 
 class UnsupportedContentError(DocumentParseError):
-    """Raised when a Word document reads, but holds content the hub cannot show.
-
-    Carries every problem found, not only the first, and says them in plain English.
-    """
+    """Raised when a Word document reads, but holds content the hub cannot show."""
 
     def __init__(self, problems: list[parse_problems.Problem]) -> None:
         super().__init__(

@@ -41,7 +41,6 @@ def with_part(name: str, rewrite: Callable[[bytes], bytes]) -> bytes:
 
 
 def not_an_office_package() -> bytes:
-    """A zip archive with none of an Office package's parts."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as target:
         target.writestr("notes.txt", "Not a document")
@@ -49,7 +48,6 @@ def not_an_office_package() -> bytes:
 
 
 def not_a_word_document() -> bytes:
-    """An Office package whose main part says it is a spreadsheet."""
     return with_part(
         "[Content_Types].xml",
         lambda blob: blob.replace(
@@ -131,16 +129,14 @@ _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
 
-# The content type Word gives each metafile it saves.
 _METAFILE_TYPES = {"emf": "image/x-emf", "wmf": "image/x-wmf"}
 
 
 def with_pictures(
     sections: Sequence[tuple[str, Sequence[str]]], cover: Sequence[str] = ()
 ) -> bytes:
-    """A guide whose sections hold pictures in the formats named, in order.
+    """Each section is a heading and its pictures' formats: "png", "emf" or "wmf".
 
-    Each section is a heading and its pictures' formats: "png", "emf" or "wmf".
     `cover` is pictures ahead of the first heading, which the parser drops.
     """
     document = docx.Document()
@@ -167,12 +163,9 @@ def _add_picture(
     picture_format: str,
     serial: int,
 ) -> None:
-    """Draw a picture, made a metafile by relabelling the part it is held in.
-
-    Bytes after a PNG's end are ignored by its reader, so a serial there keeps each
-    picture a part of its own rather than one part shared by every identical PNG.
-    """
     run = paragraph.add_run()
+    # python-docx shares one part between identical pictures, so a serial after the
+    # PNG's end, which its reader ignores, keeps each in a part of its own.
     run.add_picture(io.BytesIO(_PNG + str(serial).encode()))
 
     if picture_format == "png":

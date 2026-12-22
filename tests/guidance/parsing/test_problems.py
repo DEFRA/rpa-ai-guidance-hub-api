@@ -1,8 +1,3 @@
-"""A guide holding pictures browsers cannot show is refused, saying where they are.
-
-All fixture text is invented, as everywhere in this package.
-"""
-
 import pytest
 
 from app.guidance.parsing import errors, models, parser, problems

@@ -92,7 +92,6 @@ def _count_failure(outcome: str) -> None:
 
 
 def _save_code(unfixable: Exception) -> staging_models.SaveErrorCode:
-    """The code an unfixable failure is recorded with, told by its type."""
     if isinstance(unfixable, errors.DocumentParseError):
         return staging_models.SaveErrorCode(unfixable.code.value)
 
