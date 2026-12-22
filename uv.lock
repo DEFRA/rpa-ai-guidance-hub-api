@@ -2113,7 +2113,6 @@ name = "rpa-ai-guidance-hub-api"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "aiohttp" },
     { name = "asgi-logger" },
     { name = "aws-embedded-metrics" },
     { name = "boto3" },
@@ -2158,7 +2157,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", specifier = "==3.14.5" },
     { name = "asgi-logger", specifier = "==0.1.0" },
     { name = "aws-embedded-metrics", specifier = "==3.5.0" },
     { name = "boto3", specifier = "==1.44.23" },
