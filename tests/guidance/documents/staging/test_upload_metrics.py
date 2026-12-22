@@ -52,7 +52,12 @@ class TestRejected:
 class TestProblem:
     @pytest.mark.parametrize(
         ("picture_format", "counted_as"),
-        [("emf", "emf"), ("wmf", "wmf"), ("a-format-from-a-file", "other")],
+        [
+            ("emf", "emf"),
+            ("wmf", "wmf"),
+            ("gif", "gif"),
+            ("a-format-from-a-file", "other"),
+        ],
     )
     def test_a_picture_is_counted_by_its_format(
         self, counted, picture_format, counted_as

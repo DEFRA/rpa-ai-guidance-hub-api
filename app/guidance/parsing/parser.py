@@ -68,7 +68,7 @@ def parse_docx(source: bytes) -> models.MarkdownDocument:
     Raises:
         DocumentParseError: if the bytes are not a readable Word document.
         UnsupportedContentError: if they are, but hold content the hub cannot show,
-            such as an EMF or WMF picture.
+            such as a picture that is not a PNG, JPEG or WebP.
     """
     document = _open(source)
     sections, bookmarks = _extract_sections(document)

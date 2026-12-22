@@ -6,12 +6,13 @@ one go rather than one per upload.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import enum
 from collections.abc import Mapping
 from typing import Any
 
-from app.guidance.parsing import models
+from app.guidance.parsing import images, models
 
 
 class ProblemCode(enum.StrEnum):
@@ -28,12 +29,15 @@ class Location:
     section_number: str
     section_heading: str
     excerpt: str | None = None
+    # How many times the problem is in this section.
+    count: int = 1
 
     def to_document(self) -> dict[str, Any]:
         return {
             "section_number": self.section_number,
             "section_heading": self.section_heading,
             "excerpt": self.excerpt,
+            "count": self.count,
         }
 
     @classmethod
@@ -42,6 +46,7 @@ class Location:
             section_number=document["section_number"],
             section_heading=document["section_heading"],
             excerpt=document.get("excerpt"),
+            count=document.get("count", 1),
         )
 
 
@@ -73,18 +78,16 @@ class Problem:
         )
 
 
-# Word's content types for a metafile, with the extension as a fallback for a package
-# that labels its parts loosely.
-_UNSUPPORTED_FORMATS = {
-    "emf": ("image/x-emf", "image/emf"),
-    "wmf": ("image/x-wmf", "image/wmf"),
-}
+# "image/jpg" is not a registered type, but some tools label a JPEG with it.
+_SUPPORTED_CONTENT_TYPES = images.SUPPORTED_MEDIA_TYPES | {"image/jpg"}
+
+_UNKNOWN_FORMAT = "unknown"
 
 _FIX = "Save each picture as a PNG or JPEG and insert it again."
 
 
 def unsupported_pictures(sections: list[models.MarkdownSection]) -> list[Problem]:
-    """One problem for each unsupported format.
+    """One problem for each unsupported format, with how many each section has of it.
 
     Only the pictures a section kept are looked at: one in a block dropped ahead of
     the first heading, such as a cover logo, is never shown, so it is no problem.
@@ -109,18 +112,38 @@ def unsupported_pictures(sections: list[models.MarkdownSection]) -> list[Problem
 
 
 def _unsupported_format(image: models.Image) -> str | None:
-    extension = image.name.rpartition(".")[2].lower()
+    """The format of a picture the hub cannot show, or None for one it can.
 
-    for picture_format, content_types in _UNSUPPORTED_FORMATS.items():
-        if image.content_type.lower() in content_types or extension == picture_format:
-            return picture_format
+    The name and the content type must both be supported: a picture is served by its
+    name, and a content type that disagrees means it may not be what its name says.
+    """
+    content_type = image.content_type.lower()
+    typed_supported = content_type in _SUPPORTED_CONTENT_TYPES
+    named_supported = images.supported_media_type(image.name) is not None
 
-    return None
+    if typed_supported and named_supported:
+        return None
+
+    if content_type.startswith("image/") and not typed_supported:
+        subtype = content_type.removeprefix("image/")
+        return subtype.removeprefix("x-").removesuffix("+xml")
+
+    if not named_supported:
+        return image.name.rpartition(".")[2].lower() or _UNKNOWN_FORMAT
+
+    return _UNKNOWN_FORMAT
 
 
 def _locations(sections: list[models.MarkdownSection]) -> tuple[Location, ...]:
+    """Each section once, in order, counting how often it is in `sections`."""
+    counts = collections.Counter(id(section) for section in sections)
+
     return tuple(
-        Location(section_number=section.number, section_heading=section.heading)
+        Location(
+            section_number=section.number,
+            section_heading=section.heading,
+            count=counts[id(section)],
+        )
         for section in _unique(sections)
     )
 

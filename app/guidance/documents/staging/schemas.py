@@ -109,6 +109,7 @@ class LocationResponse(pydantic.BaseModel):
     section_number: str
     section_heading: str
     excerpt: str | None = None
+    count: int
 
 
 class ProblemResponse(pydantic.BaseModel):
@@ -129,6 +130,7 @@ class ProblemResponse(pydantic.BaseModel):
                     section_number=location.section_number,
                     section_heading=location.section_heading,
                     excerpt=location.excerpt,
+                    count=location.count,
                 )
                 for location in problem.locations
             ],

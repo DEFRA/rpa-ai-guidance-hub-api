@@ -175,7 +175,9 @@ class TestStagedDocumentResponse:
             code=problems.ProblemCode.UNSUPPORTED_PICTURE,
             severity=problems.Severity.ERROR,
             locations=(
-                problems.Location(section_number="2.1", section_heading="Applying"),
+                problems.Location(
+                    section_number="2.1", section_heading="Applying", count=2
+                ),
             ),
             details={"format": "emf", "count": 2},
         )
@@ -208,6 +210,7 @@ class TestStagedDocumentResponse:
                         "sectionNumber": "2.1",
                         "sectionHeading": "Applying",
                         "excerpt": None,
+                        "count": 2,
                     }
                 ],
                 "details": {"format": "emf", "count": 2},

@@ -566,6 +566,10 @@
       },
       "LocationResponse": {
         "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
           "excerpt": {
             "anyOf": [
               {
@@ -588,7 +592,8 @@
         },
         "required": [
           "sectionNumber",
-          "sectionHeading"
+          "sectionHeading",
+          "count"
         ],
         "title": "LocationResponse",
         "type": "object"

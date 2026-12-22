@@ -12,8 +12,8 @@ def _refused(source: bytes) -> errors.UnsupportedContentError:
 
 
 class TestUnsupportedPictures:
-    @pytest.mark.parametrize("picture_format", ["emf", "wmf"])
-    def test_a_guide_with_a_metafile_is_refused(self, picture_format):
+    @pytest.mark.parametrize("picture_format", ["emf", "wmf", "gif", "bmp", "tiff"])
+    def test_a_guide_with_an_unsupported_picture_is_refused(self, picture_format):
         source = word_documents.with_pictures([("Applying", [picture_format])])
 
         refused = _refused(source)
@@ -59,13 +59,27 @@ class TestUnsupportedPictures:
             "2"
         ]
 
+    def test_each_format_is_counted_in_each_section(self):
+        source = word_documents.with_pictures(
+            [("Applying", ["emf", "gif", "emf"]), ("Checking", ["gif", "png"])]
+        )
+
+        refused = _refused(source)
+
+        counts = {
+            (problem.details["format"], location.section_number): location.count
+            for problem in refused.problems
+            for location in problem.locations
+        }
+        assert counts == {("emf", "1"): 2, ("gif", "1"): 1, ("gif", "2"): 1}
+
     def test_a_section_with_many_is_listed_once(self):
         source = word_documents.with_pictures([("Applying", ["emf"] * 5)])
 
         [problem] = _refused(source).problems
 
         assert problem.details["count"] == 5
-        assert len(problem.locations) == 1
+        assert [location.count for location in problem.locations] == [5]
 
     def test_says_what_is_wrong_where_and_how_to_fix_it(self):
         source = word_documents.with_pictures(
@@ -80,9 +94,9 @@ class TestUnsupportedPictures:
         )
 
     def test_a_guide_with_only_supported_pictures_is_read(self):
-        source = word_documents.with_pictures([("Applying", ["png", "png"])])
+        source = word_documents.with_pictures([("Applying", ["png", "jpeg", "webp"])])
 
-        assert len(parser.parse_docx(source).images) == 2
+        assert len(parser.parse_docx(source).images) == 3
 
     def test_a_metafile_ahead_of_the_first_heading_is_dropped_not_refused(self):
         """A cover logo is never shown, so it does not stop the guide uploading."""
@@ -101,9 +115,22 @@ class TestUnsupportedFormat:
             ("a.EMF", "application/octet-stream", "emf"),
             ("a.png", "image/png", None),
             ("a.jpeg", "image/jpeg", None),
+            ("a.jpg", "image/jpg", None),
+            ("a.PNG", "IMAGE/PNG", None),
+            ("a.webp", "image/webp", None),
+            ("a.gif", "image/gif", "gif"),
+            ("a.svg", "image/svg+xml", "svg"),
+            ("a.new", "image/x-new", "new"),
+            ("a.png", "image/x-emf", "emf"),
+            ("a.emf", "image/png", "emf"),
+            ("a.bin", "image/png", "bin"),
+            ("a.png", "application/octet-stream", "unknown"),
+            ("a.", "application/octet-stream", "unknown"),
         ],
     )
-    def test_is_told_by_content_type_or_extension(self, name, content_type, found):
+    def test_is_any_not_supported_by_both_name_and_content_type(
+        self, name, content_type, found
+    ):
         section = models.MarkdownSection(heading="Applying")
         section.images.append(models.Image(name=name, content_type=content_type))
 

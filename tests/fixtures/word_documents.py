@@ -125,18 +125,26 @@ def with_external_custom_properties() -> bytes:
 
 
 # One transparent pixel: python-docx reads a picture's header to size its drawing, so
-# every picture starts as a real PNG and a metafile is made from it afterwards.
+# every picture starts as a real PNG and is relabelled as another format afterwards.
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
 
-_METAFILE_TYPES = {"emf": "image/x-emf", "wmf": "image/x-wmf"}
+_OTHER_TYPES = {
+    "emf": "image/x-emf",
+    "wmf": "image/x-wmf",
+    "gif": "image/gif",
+    "bmp": "image/bmp",
+    "tiff": "image/tiff",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+}
 
 
 def with_pictures(
     sections: Sequence[tuple[str, Sequence[str]]], cover: Sequence[str] = ()
 ) -> bytes:
-    """Each section is a heading and its pictures' formats: "png", "emf" or "wmf".
+    """Each section is a heading and its pictures' formats: "png" or an `_OTHER_TYPES`.
 
     `cover` is pictures ahead of the first heading, which the parser drops.
     """
@@ -179,5 +187,5 @@ def _add_picture(
     part = document.part.related_parts[embed]
 
     part.partname = packuri.PackURI(f"/word/media/picture{serial}.{picture_format}")
-    part._content_type = _METAFILE_TYPES[picture_format]  # noqa: SLF001
+    part._content_type = _OTHER_TYPES[picture_format]  # noqa: SLF001
     part._blob = f"{picture_format} picture {serial}".encode()  # noqa: SLF001

@@ -63,7 +63,8 @@ class Stage(enum.StrEnum):
     CONVERSION = "conversion"
 
 
-_PICTURE_FORMATS = frozenset({"emf", "wmf"})
+# The formats worth telling apart. The rest are "other", as the name comes from the file.
+_PICTURE_FORMATS = frozenset({"emf", "wmf", "gif", "bmp", "tiff", "svg"})
 
 
 def callback(result: Callback) -> None:

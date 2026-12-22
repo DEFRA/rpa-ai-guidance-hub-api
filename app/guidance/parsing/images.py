@@ -35,12 +35,17 @@ they do.
 from __future__ import annotations
 
 import hashlib
+import mimetypes
 import re
 from typing import Any
 
 from docx.oxml.ns import qn
 
 from app.guidance.parsing import models
+
+# The only pictures the hub shows. A guide holding any other is refused, and no other
+# is served, so a type is added here only once it is known to display.
+SUPPORTED_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 # What `placeholder` writes and `resolved` reads back. The only `![]()` in a block is
 # one this module put there, so the pattern needs no guard against document text: the
@@ -52,6 +57,13 @@ _PLACEHOLDER = re.compile(r"!\[\]\(([^)\s]+)\)")
 # that it cannot collide with anything the document itself says, and identical bytes
 # reached by different documents arrive at the same name.
 _NAME = "{digest}.{extension}"
+
+
+def supported_media_type(name: str) -> str | None:
+    """The media type a picture of this name is served as, or None if it is not."""
+    media_type = mimetypes.guess_type(name)[0]
+
+    return media_type if media_type in SUPPORTED_MEDIA_TYPES else None
 
 
 def embedded_in(run: Any) -> str:

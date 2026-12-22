@@ -9,7 +9,9 @@ UNSUPPORTED_EMF = problems.Problem(
     code=problems.ProblemCode.UNSUPPORTED_PICTURE,
     severity=problems.Severity.ERROR,
     locations=(
-        problems.Location(section_number="2.1", section_heading="Checking a claim"),
+        problems.Location(
+            section_number="2.1", section_heading="Checking a claim", count=2
+        ),
         problems.Location(section_number="A", section_heading="Annex A forms"),
     ),
     details={"format": "emf", "count": 3},
@@ -138,11 +140,13 @@ class TestStagedDocument:
                         "section_number": "2.1",
                         "section_heading": "Checking a claim",
                         "excerpt": None,
+                        "count": 2,
                     },
                     {
                         "section_number": "A",
                         "section_heading": "Annex A forms",
                         "excerpt": None,
+                        "count": 1,
                     },
                 ],
                 "details": {"format": "emf", "count": 3},
