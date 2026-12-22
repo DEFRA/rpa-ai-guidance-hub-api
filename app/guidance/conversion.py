@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 
     from app.background import sqs
     from app.guidance.documents.staging import store as staging_store
+    from app.guidance.parsing import problems as parse_problems
 
 logger = logging.getLogger(__name__)
 
@@ -241,11 +242,10 @@ class ConversionHandler:
             # Counted first, so it is counted even when MongoDB is down.
             _count_failure("unfixable")
 
-            problems = (
-                unfixable.problems
-                if isinstance(unfixable, errors.UnsupportedContentError)
-                else ()
-            )
+            problems: tuple[parse_problems.Problem, ...] = ()
+            if isinstance(unfixable, errors.UnsupportedContentError):
+                problems = unfixable.problems
+
             for problem in problems:
                 upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
 

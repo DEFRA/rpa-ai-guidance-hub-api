@@ -18,6 +18,8 @@ COLLECTION_NAME = "document_staging"
 _STAGE = "processing.stage"
 _STATUS = "processing.status"
 
+_EXISTS = "$exists"
+
 # A save under way updates its record at every step, and the longest wait in a healthy
 # one is a message's visibility timeout between deliveries, two minutes. One with no
 # update for this long has nothing working on it: its job never reached the queue, or
@@ -79,7 +81,7 @@ class MongoStagingStore:
         """Give a record written before `processing` was kept its equivalent, so that
         an update can match on it and set parts of it. `updated_at` is left alone, as
         it says whether a save is stale."""
-        not_upgraded = {"_id": file_id, "processing": {"$exists": False}}
+        not_upgraded = {"_id": file_id, "processing": {_EXISTS: False}}
         document = await self._collection.find_one(not_upgraded)
 
         if document is None:
@@ -196,7 +198,7 @@ class MongoStagingStore:
                 "_id": file_id,
                 _STAGE: staging_models.ProcessingStage.PARSE.value,
                 _STATUS: staging_models.ProcessingStatus.COMPLETE.value,
-                "document_id": {"$exists": False},
+                "document_id": {_EXISTS: False},
             },
             {
                 "$set": {
@@ -270,7 +272,7 @@ class MongoStagingStore:
         result = await self._collection.update_one(
             {
                 "_id": file_id,
-                "document_id": {"$exists": True},
+                "document_id": {_EXISTS: True},
                 "$or": [
                     {_STAGE: staging_models.ProcessingStage.PARSE.value},
                     {
