@@ -9,7 +9,9 @@ import pymongo.errors
 from app.common import mongo_timeouts
 from app.guidance import ids
 from app.guidance.documents.staging import models as staging_models
+from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
+from app.guidance.parsing import problems as parse_problems
 
 COLLECTION_NAME = "document_staging"
 
@@ -27,7 +29,13 @@ class StagingStore(Protocol):
         self, file_id: ids.FileId, info: parsing_models.MinimalDocumentInfo
     ) -> None: ...
 
-    async def mark_failed(self, file_id: ids.FileId, reason: str) -> None: ...
+    async def mark_failed(
+        self,
+        file_id: ids.FileId,
+        reason: str,
+        code: errors.ParseErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None: ...
 
     async def get(
         self, file_id: ids.FileId
@@ -45,7 +53,13 @@ class StagingStore(Protocol):
         self, file_id: ids.FileId, completed: int, total: int
     ) -> None: ...
 
-    async def fail_saving(self, file_id: ids.FileId, reason: str) -> None: ...
+    async def fail_saving(
+        self,
+        file_id: ids.FileId,
+        reason: str,
+        code: staging_models.SaveErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None: ...
 
 
 class MongoStagingStore:
@@ -102,13 +116,21 @@ class MongoStagingStore:
         )
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
-    async def mark_failed(self, file_id: ids.FileId, reason: str) -> None:
+    async def mark_failed(
+        self,
+        file_id: ids.FileId,
+        reason: str,
+        code: errors.ParseErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
         await self._collection.update_one(
             {"_id": file_id},
             {
                 "$set": {
                     "parsing_status": staging_models.ParsingStatus.FAILED.value,
                     "parse_error": reason,
+                    "parse_error_code": code.value,
+                    "parse_problems": [problem.to_document() for problem in problems],
                     "updated_at": datetime.now(UTC),
                 }
             },
@@ -184,6 +206,8 @@ class MongoStagingStore:
                     "promoted_at": now,
                     "saving_status": staging_models.SavingStatus.COMPLETE.value,
                     "save_error": None,
+                    "save_error_code": None,
+                    "save_problems": [],
                     "updated_at": now,
                 }
             },
@@ -231,6 +255,8 @@ class MongoStagingStore:
                     "save_steps_completed": 0,
                     "save_steps_total": None,
                     "save_error": None,
+                    "save_error_code": None,
+                    "save_problems": [],
                     "updated_at": now,
                     "expires_at": now + timedelta(seconds=self._retention_seconds),
                 }
@@ -255,7 +281,13 @@ class MongoStagingStore:
         )
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
-    async def fail_saving(self, file_id: ids.FileId, reason: str) -> None:
+    async def fail_saving(
+        self,
+        file_id: ids.FileId,
+        reason: str,
+        code: staging_models.SaveErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
         """Record that the save failed, and why. It can be started again.
 
         A save already complete stays so: its document exists, whatever an overlapping
@@ -270,6 +302,8 @@ class MongoStagingStore:
                 "$set": {
                     "saving_status": staging_models.SavingStatus.FAILED.value,
                     "save_error": reason,
+                    "save_error_code": code.value,
+                    "save_problems": [problem.to_document() for problem in problems],
                     "updated_at": datetime.now(UTC),
                 }
             },

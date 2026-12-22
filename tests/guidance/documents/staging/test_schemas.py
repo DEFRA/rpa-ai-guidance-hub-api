@@ -3,7 +3,9 @@ from datetime import UTC, datetime
 import pydantic
 import pytest
 
+import app.entrypoints.fastapi
 from app.guidance.documents.staging import models, schemas
+from app.guidance.parsing import errors, problems
 from tests.fixtures import cdp_uploader
 
 
@@ -156,6 +158,84 @@ class TestStagedDocumentResponse:
         assert dumped["parsingError"] == "Invalid docx"
         assert "file_id" not in dumped
 
+    def test_says_what_the_parse_found_wrong_and_where(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        found = problems.Problem(
+            code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+            severity=problems.Severity.ERROR,
+            locations=(
+                problems.Location(section_number="2.1", section_heading="Applying"),
+            ),
+            details={"format": "emf", "count": 2},
+        )
+        staged_document = models.StagedDocument(
+            file_id="f-emf",
+            parsing_status=models.ParsingStatus.FAILED,
+            path="upload/f-emf",
+            created_at=created_at,
+            updated_at=created_at,
+            parse_error="The guide has pictures in a format the hub cannot show.",
+            parse_problems=(found,),
+        )
+
+        dumped = schemas.StagedDocumentResponse.from_staged_document(
+            staged_document
+        ).model_dump(by_alias=True, mode="json")
+
+        assert dumped["parsingProblems"] == [
+            {
+                "code": "unsupported_picture",
+                "severity": "error",
+                "locations": [
+                    {
+                        "sectionNumber": "2.1",
+                        "sectionHeading": "Applying",
+                        "excerpt": None,
+                    }
+                ],
+                "details": {"format": "emf", "count": 2},
+            }
+        ]
+        assert dumped["saveProblems"] == []
+
+    def test_says_why_each_stage_failed_as_a_code(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="f-codes",
+            parsing_status=models.ParsingStatus.FAILED,
+            path="upload/f-codes",
+            created_at=created_at,
+            updated_at=created_at,
+            parse_error="Source is not a .docx file: it is not a zip archive.",
+            parse_error_code=errors.ParseErrorCode.NOT_A_ZIP,
+            save_error="nothing there",
+            save_error_code=models.SaveErrorCode.SOURCE_MISSING,
+        )
+
+        dumped = schemas.StagedDocumentResponse.from_staged_document(
+            staged_document
+        ).model_dump(by_alias=True, mode="json")
+
+        assert dumped["parsingErrorCode"] == "not_a_zip"
+        assert dumped["saveErrorCode"] == "source_missing"
+
+    def test_has_no_codes_for_stages_that_did_not_fail(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="f-fine",
+            parsing_status=models.ParsingStatus.COMPLETE,
+            path="upload/f-fine",
+            created_at=created_at,
+            updated_at=created_at,
+        )
+
+        dumped = schemas.StagedDocumentResponse.from_staged_document(
+            staged_document
+        ).model_dump(by_alias=True, mode="json")
+
+        assert dumped["parsingErrorCode"] is None
+        assert dumped["saveErrorCode"] is None
+
     def test_says_how_far_saving_has_got(self):
         created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
@@ -178,3 +258,19 @@ class TestStagedDocumentResponse:
         assert dumped["saveStepsCompleted"] == 3
         assert dumped["saveStepsTotal"] == 74
         assert dumped["saveError"] == "The document store refused a write"
+
+
+class TestOpenApi:
+    @pytest.mark.parametrize(
+        ("name", "codes"),
+        [
+            ("ParseErrorCode", errors.ParseErrorCode),
+            ("SaveErrorCode", models.SaveErrorCode),
+        ],
+    )
+    def test_lists_every_code(self, name, codes):
+        schema = app.entrypoints.fastapi.openapi_schema(auth=True)
+
+        assert schema["components"]["schemas"][name]["enum"] == [
+            code.value for code in codes
+        ]

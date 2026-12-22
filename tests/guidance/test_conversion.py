@@ -29,6 +29,7 @@ from app.guidance import (
     service,
 )
 from app.guidance.documents import store
+from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import store as staging_store
 from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
@@ -666,7 +667,9 @@ class TestAFailureRetryingCannotFix:
         [
             service.SourceRefusedError("not the bucket"),
             service.SourceMissingError("nothing there"),
-            errors.DocumentParseError("not a .docx"),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
         ],
     )
     async def test_is_recorded_with_its_reason(
@@ -679,6 +682,65 @@ class TestAFailureRetryingCannotFix:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert staged.save_error == str(failure)
+
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            (
+                errors.DocumentParseError(
+                    "not a zip", code=errors.ParseErrorCode.NOT_A_ZIP
+                ),
+                "not_a_zip",
+            ),
+            (
+                errors.DocumentParseError(
+                    "not office", code=errors.ParseErrorCode.NOT_AN_OFFICE_PACKAGE
+                ),
+                "not_an_office_package",
+            ),
+            (
+                errors.DocumentParseError(
+                    "not word", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+                ),
+                "not_a_word_document",
+            ),
+            (
+                errors.DocumentParseError(
+                    "broken xml", code=errors.ParseErrorCode.MALFORMED_XML
+                ),
+                "malformed_xml",
+            ),
+            (errors.UnsupportedContentError([]), "unsupported_content"),
+            (service.SourceRefusedError("not the bucket"), "source_refused"),
+            (service.SourceMissingError("nothing there"), "source_missing"),
+            (records.MisfiledVersionError("another's"), "misfiled_version"),
+            (records.OvertakenVersionError("replaced"), "overtaken_version"),
+            (section_ids.ContentMissingError("gone"), "content_missing"),
+            (search_service.IndexRefusedError("422 no guide title"), "index_refused"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+    )
+    async def test_is_recorded_with_a_code_for_its_kind(
+        self, handler, body, job, staging, converts, failure, code
+    ):
+        converts.side_effect = failure
+
+        await handler(body, last_delivery=False)
+
+        staged = await staging.get(job.file_id)
+        assert staged.save_error_code == code
+
+    def test_every_kind_has_a_code(self):
+        """So a new unfixable error cannot be added without saying what to record."""
+        assert set(conversion._UNFIXABLE) == {  # noqa: SLF001
+            errors.DocumentParseError,
+            service.SourceRefusedError,
+            service.SourceMissingError,
+            records.MisfiledVersionError,
+            records.OvertakenVersionError,
+            section_ids.ContentMissingError,
+            search_service.IndexRefusedError,
+        }
 
     async def test_includes_a_word_document_that_is_not_well_formed(
         self, handler, body, job, staging, mocker
@@ -693,6 +755,37 @@ class TestAFailureRetryingCannotFix:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert "not well-formed XML" in staged.save_error
+
+    async def test_includes_a_guide_holding_pictures_it_cannot_show(
+        self, handler, body, job, staging, mocker
+    ):
+        """Read for real: the upload's check should have refused it, so the save
+        records where the pictures are too, and counts that it got this far."""
+        mocker.patch.object(
+            store,
+            "read",
+            return_value=word_documents.with_pictures([("Applying", ["wmf"])]),
+        )
+        counted = mocker.patch.object(metrics, "counter")
+
+        await handler(body, last_delivery=False)
+
+        staged = await staging.get(job.file_id)
+        assert staged.saving_status == "failed"
+        assert "cannot show" in staged.save_error
+        [problem] = staged.save_problems
+        assert problem.code == "unsupported_picture"
+        assert problem.details == {"format": "wmf", "count": 1}
+        counted.assert_any_call(
+            "ParseProblem",
+            1,
+            {
+                "Code": "unsupported_picture",
+                "Severity": "error",
+                "Stage": "conversion",
+                "Format": "wmf",
+            },
+        )
 
     @pytest.mark.usefixtures("converts")
     async def test_includes_a_version_id_another_document_has(
@@ -768,6 +861,7 @@ class TestAnyOtherFailure:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "in_progress"
         assert staged.save_error is None
+        assert staged.save_error_code is None
 
     @pytest.mark.usefixtures("converts")
     async def test_includes_search_failing_so_the_save_is_not_marked(
@@ -795,6 +889,7 @@ class TestAnyOtherFailure:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert staged.save_error == "database unavailable"
+        assert staged.save_error_code == staging_models.SaveErrorCode.UNEXPECTED
 
     @pytest.mark.parametrize(
         ("last_delivery", "outcome"),

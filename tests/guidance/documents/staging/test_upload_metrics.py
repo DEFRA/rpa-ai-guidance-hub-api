@@ -4,6 +4,7 @@ import pytest
 
 from app.common import metrics
 from app.guidance.documents.staging import upload_metrics
+from app.guidance.parsing import problems
 
 
 @pytest.fixture
@@ -45,4 +46,47 @@ class TestRejected:
 
         counted.assert_called_once_with(
             upload_metrics.REJECTED_METRIC, 1, {"Reason": "failed"}
+        )
+
+
+class TestProblem:
+    @pytest.mark.parametrize(
+        ("picture_format", "counted_as"),
+        [("emf", "emf"), ("wmf", "wmf"), ("a-format-from-a-file", "other")],
+    )
+    def test_a_picture_is_counted_by_its_format(
+        self, counted, picture_format, counted_as
+    ):
+        """A format is read from the file, so only known ones become dimensions."""
+        found = problems.Problem(
+            code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+            severity=problems.Severity.ERROR,
+            details={"format": picture_format, "count": 4},
+        )
+
+        upload_metrics.problem(found, upload_metrics.Stage.CONVERSION)
+
+        counted.assert_called_once_with(
+            upload_metrics.PROBLEM_METRIC,
+            1,
+            {
+                "Code": "unsupported_picture",
+                "Severity": "error",
+                "Stage": "conversion",
+                "Format": counted_as,
+            },
+        )
+
+    def test_a_problem_with_no_format_has_no_format_dimension(self, counted):
+        found = problems.Problem(
+            code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+            severity=problems.Severity.WARNING,
+        )
+
+        upload_metrics.problem(found, upload_metrics.Stage.UPLOAD)
+
+        counted.assert_called_once_with(
+            upload_metrics.PROBLEM_METRIC,
+            1,
+            {"Code": "unsupported_picture", "Severity": "warning", "Stage": "upload"},
         )

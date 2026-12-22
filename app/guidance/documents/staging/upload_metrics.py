@@ -9,6 +9,7 @@ from __future__ import annotations
 import enum
 
 from app.common import metrics
+from app.guidance.parsing import problems as parse_problems
 
 # Each file in a callback, by `Result` (see `Callback`).
 CALLBACK_METRIC = "UploadCallback"
@@ -18,6 +19,9 @@ REJECTED_METRIC = "UploadRejected"
 PARSE_METRIC = "UploadParse"
 # How long a check took, of those that found a document.
 PARSE_DURATION_METRIC = "UploadParseDuration"
+# Each problem a parse found, by `Code`, `Severity`, `Stage` and, for a picture,
+# `Format`. Counted at conversion too, where it means the upload's check missed it.
+PROBLEM_METRIC = "ParseProblem"
 
 
 class Callback(enum.StrEnum):
@@ -50,8 +54,19 @@ class Parse(enum.StrEnum):
     PARSED = "parsed"
     # Not a Word document.
     INVALID = "invalid"
+    # A Word document, holding content the hub cannot show.
+    UNSUPPORTED = "unsupported"
     # The check itself failed (S3 or MongoDB, say), so the upload is left unchecked.
     ERROR = "error"
+
+
+class Stage(enum.StrEnum):
+    UPLOAD = "upload"
+    CONVERSION = "conversion"
+
+
+# The formats a picture problem is counted under; any other is `other`.
+_PICTURE_FORMATS = frozenset({"emf", "wmf"})
 
 
 def callback(result: Callback) -> None:
@@ -70,3 +85,19 @@ def parsed(outcome: Parse) -> None:
 
 def parse_duration(milliseconds: float) -> None:
     metrics.millis(PARSE_DURATION_METRIC, milliseconds)
+
+
+def problem(found: parse_problems.Problem, stage: Stage) -> None:
+    dimensions = {
+        "Code": found.code.value,
+        "Severity": found.severity.value,
+        "Stage": stage.value,
+    }
+
+    if "format" in found.details:
+        picture_format = str(found.details["format"])
+        dimensions["Format"] = (
+            picture_format if picture_format in _PICTURE_FORMATS else "other"
+        )
+
+    metrics.counter(PROBLEM_METRIC, 1, dimensions)

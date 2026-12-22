@@ -9,6 +9,7 @@ from pydantic.alias_generators import to_camel
 
 from app.guidance import ids
 from app.guidance.documents.staging import models
+from app.guidance.parsing import errors, problems
 
 logger = logging.getLogger(__name__)
 
@@ -102,12 +103,57 @@ class UploadCallbackPayload(pydantic.BaseModel):
         ]
 
 
+class LocationResponse(pydantic.BaseModel):
+    """Where in the guide a problem is."""
+
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    section_number: str
+    section_heading: str
+    # The text the problem is about, for a problem that is about some.
+    excerpt: str | None = None
+
+
+class ProblemResponse(pydantic.BaseModel):
+    """One thing wrong with the guide: what, how bad, and where."""
+
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    code: problems.ProblemCode
+    # An error fails the upload; a warning does not.
+    severity: problems.Severity
+    locations: list[LocationResponse]
+    # What only this code has: for an unsupported picture, its format and count.
+    details: dict[str, str | int]
+
+    @classmethod
+    def from_problem(cls, problem: problems.Problem) -> ProblemResponse:
+        return cls(
+            code=problem.code,
+            severity=problem.severity,
+            locations=[
+                LocationResponse(
+                    section_number=location.section_number,
+                    section_heading=location.section_heading,
+                    excerpt=location.excerpt,
+                )
+                for location in problem.locations
+            ],
+            details=dict(problem.details),
+        )
+
+
 class StagedDocumentResponse(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     file_id: ids.FileId
     parsing_status: models.ParsingStatus
     parsing_error: str | None = None
+    # The reason the parse failed. Null unless the parse failed.
+    parsing_error_code: errors.ParseErrorCode | None = None
+    # What the parse found wrong, each with where it is: empty unless it failed on
+    # content the hub cannot show.
+    parsing_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
     title: str | None = None
     version: str | None = None
     last_modified: datetime | None = None
@@ -124,6 +170,9 @@ class StagedDocumentResponse(pydantic.BaseModel):
     save_steps_completed: int | None = None
     save_steps_total: int | None = None
     save_error: str | None = None
+    # The reason the save failed. Null unless the save failed.
+    save_error_code: models.SaveErrorCode | None = None
+    save_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
 
     @classmethod
     def from_staged_document(
@@ -133,6 +182,11 @@ class StagedDocumentResponse(pydantic.BaseModel):
             file_id=staged_document.file_id,
             parsing_status=staged_document.parsing_status,
             parsing_error=staged_document.parse_error,
+            parsing_error_code=staged_document.parse_error_code,
+            parsing_problems=[
+                ProblemResponse.from_problem(problem)
+                for problem in staged_document.parse_problems
+            ],
             title=staged_document.title,
             version=staged_document.version,
             last_modified=staged_document.last_modified,
@@ -143,4 +197,9 @@ class StagedDocumentResponse(pydantic.BaseModel):
             save_steps_completed=staged_document.save_steps_completed,
             save_steps_total=staged_document.save_steps_total,
             save_error=staged_document.save_error,
+            save_error_code=staged_document.save_error_code,
+            save_problems=[
+                ProblemResponse.from_problem(problem)
+                for problem in staged_document.save_problems
+            ],
         )

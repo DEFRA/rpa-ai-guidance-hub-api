@@ -584,7 +584,11 @@ async def _sent(
         await submitter.submit(job)
     except Exception as unsent:
         logger.exception("Could not send the conversion of file %s", job.file_id)
-        await staging.fail_saving(job.file_id, "The conversion could not be started")
+        await staging.fail_saving(
+            job.file_id,
+            "The conversion could not be started",
+            staging_models.SaveErrorCode.NOT_STARTED,
+        )
         raise fastapi.HTTPException(
             status_code=fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The conversion could not be started; try again",

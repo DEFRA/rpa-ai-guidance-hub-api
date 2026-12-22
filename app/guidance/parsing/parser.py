@@ -18,14 +18,15 @@ from docx.text.paragraph import Paragraph
 
 from app.guidance.parsing import (
     borders,
+    errors,
     images,
     inline,
     lists,
     models,
+    problems,
     tables,
     textboxes,
 )
-from app.guidance.parsing.errors import DocumentParseError
 from app.guidance.parsing.models import MinimalDocumentInfo
 from app.guidance.parsing.ooxml import W_PPR, is_toggle_on
 
@@ -66,6 +67,8 @@ def parse_docx(source: bytes) -> models.MarkdownDocument:
 
     Raises:
         DocumentParseError: if the bytes are not a readable Word document.
+        UnsupportedContentError: if they are, but hold content the hub cannot show,
+            such as an EMF or WMF picture.
     """
     document = _open(source)
     sections, bookmarks = _extract_sections(document)
@@ -73,6 +76,11 @@ def parse_docx(source: bytes) -> models.MarkdownDocument:
     # pictures should be called, and a picture in a block that never reached a
     # section is dropped with the block rather than extracted and thrown away.
     images.name_all(sections, document.part)
+
+    failing = problems.errors_in(problems.unsupported_pictures(sections))
+    if failing:
+        raise errors.UnsupportedContentError(failing)
+
     return models.MarkdownDocument(
         title=_extract_title(document),
         sections=sections,
@@ -153,16 +161,24 @@ def _open(source: bytes) -> docx.document.Document:
         return docx.Document(io.BytesIO(source))
     except zipfile.BadZipFile as exc:
         msg = "Source is not a .docx file: it is not a zip archive."
-        raise DocumentParseError(msg) from exc
+        raise errors.DocumentParseError(
+            msg, code=errors.ParseErrorCode.NOT_A_ZIP
+        ) from exc
     except KeyError as exc:
         msg = "Source is not a .docx file: the zip archive is not an Office package."
-        raise DocumentParseError(msg) from exc
+        raise errors.DocumentParseError(
+            msg, code=errors.ParseErrorCode.NOT_AN_OFFICE_PACKAGE
+        ) from exc
     except (ValueError, PackageNotFoundError) as exc:
         msg = "Source is not a Word document."
-        raise DocumentParseError(msg) from exc
+        raise errors.DocumentParseError(
+            msg, code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+        ) from exc
     except lxml.etree.XMLSyntaxError as exc:
         msg = "Source is not a readable Word document: a part is not well-formed XML."
-        raise DocumentParseError(msg) from exc
+        raise errors.DocumentParseError(
+            msg, code=errors.ParseErrorCode.MALFORMED_XML
+        ) from exc
 
 
 def _extract_title(document: docx.document.Document) -> str:

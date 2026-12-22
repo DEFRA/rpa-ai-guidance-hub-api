@@ -30,7 +30,8 @@ from app.entrypoints.fastapi import app
 from app.guidance import conversion, models, records, router, service
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
-from app.guidance.parsing.errors import DocumentParseError
+from app.guidance.parsing import problems as parse_problems
+from app.guidance.parsing.errors import DocumentParseError, ParseErrorCode
 from app.search import search_service
 from tests.fakes import search_index as fake_search_index
 from tests.fakes import submitter as fake_submitter
@@ -259,6 +260,8 @@ class FakeStaging:
             save_steps_completed=0,
             save_steps_total=None,
             save_error=None,
+            save_error_code=None,
+            save_problems=(),
         )
         return True
 
@@ -268,11 +271,19 @@ class FakeStaging:
         self.progress.append((completed, total))
         self._update(file_id, save_steps_completed=completed, save_steps_total=total)
 
-    async def fail_saving(self, file_id: str, reason: str) -> None:
+    async def fail_saving(
+        self,
+        file_id: str,
+        reason: str,
+        code: staging_models.SaveErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
         self._update(
             file_id,
             saving_status=staging_models.SavingStatus.FAILED,
             save_error=reason,
+            save_error_code=code,
+            save_problems=problems,
         )
 
     async def promote(self, file_id: str) -> None:
@@ -718,7 +729,7 @@ class TestWhenTheSaveFails:
         [
             service.SourceRefusedError("not the bucket"),
             service.SourceMissingError("nothing there"),
-            DocumentParseError("not a .docx"),
+            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
         ],
     )
     def test_the_failure_and_its_reason_are_recorded(
@@ -737,7 +748,9 @@ class TestWhenTheSaveFails:
     ):
         """Neither half: both records are written only after the content is stored,
         so a conversion that fails must leave no record of either."""
-        converts.side_effect = DocumentParseError("not a .docx")
+        converts.side_effect = DocumentParseError(
+            "not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT
+        )
 
         client.post("/guides", json=_request())
 
@@ -748,7 +761,7 @@ class TestWhenTheSaveFails:
         self, client, converts, documents, staging
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx"),
+            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
             converts.return_value,
         ]
         client.post("/guides", json=_request())
@@ -812,6 +825,7 @@ class TestWhenTheSaveCannotBeStarted:
         assert response.status_code == 503
         assert staging.staged[FILE].saving_status == "failed"
         assert staging.staged[FILE].save_error == "The conversion could not be started"
+        assert staging.staged[FILE].save_error_code == "not_started"
 
     def test_it_can_be_submitted_again_once_the_queue_is_back(
         self, client, staging, submitter
@@ -959,7 +973,9 @@ class TestTheStagedFileIsPromoted:
     def test_not_when_the_conversion_fails(self, client, staging, converts):
         """Nothing was committed: the record keeps its ids for the next attempt, and
         is not promoted."""
-        converts.side_effect = DocumentParseError("not a .docx")
+        converts.side_effect = DocumentParseError(
+            "not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT
+        )
 
         client.post("/guides", json=_request())
 
@@ -1360,7 +1376,7 @@ class TestAddingAVersionToADocument:
         self, client, document, converts, staging, versions
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx"),
+            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
             converts.return_value,
         ]
         client.post(f"/guides/{document}/versions", json=self._next())

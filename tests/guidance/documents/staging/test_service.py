@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
+from unittest import mock
 
 import boto3
 import botocore.exceptions
@@ -10,7 +11,7 @@ from moto import mock_aws
 
 from app.common import metrics
 from app.guidance.documents.staging import models, service, upload_metrics
-from app.guidance.parsing import errors, parser
+from app.guidance.parsing import errors, parser, problems
 from app.guidance.parsing import models as parsing_models
 from tests.fakes import staging_store as staging_store_fake
 
@@ -33,6 +34,18 @@ def staging_service(
     staging_store: staging_store_fake.InMemoryStagingStore, fake_s3: Any
 ) -> service.StagingService:
     return service.StagingService(staging_store, "a-bucket", fake_s3)
+
+
+UNSUPPORTED_EMF = problems.Problem(
+    code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+    severity=problems.Severity.ERROR,
+    locations=(problems.Location(section_number="2", section_heading="Applying"),),
+    details={"format": "emf", "count": 1},
+)
+
+
+def _refuse_unsupported(_source: bytes) -> parsing_models.MarkdownDocument:
+    raise errors.UnsupportedContentError([UNSUPPORTED_EMF])
 
 
 class TestHandleCallback:
@@ -80,7 +93,7 @@ class TestValidateAndParse:
 
         def _raise_parse_error(_source: bytes) -> parsing_models.MarkdownDocument:
             msg = "corrupted zip archive"
-            raise errors.DocumentParseError(msg)
+            raise errors.DocumentParseError(msg, code=errors.ParseErrorCode.NOT_A_ZIP)
 
         monkeypatch.setattr(parser, "parse_docx", _raise_parse_error)
         monkeypatch.setattr(
@@ -94,8 +107,32 @@ class TestValidateAndParse:
         assert staged_document is not None
         assert staged_document.parsing_status == models.ParsingStatus.FAILED
         assert staged_document.parse_error == "corrupted zip archive"
+        assert staged_document.parse_error_code == errors.ParseErrorCode.NOT_A_ZIP
         # Metadata extraction must not run against a document that failed validation.
         assert parse_minimal_calls == []
+
+    async def test_records_every_problem_when_content_cannot_be_shown(
+        self,
+        staging_service,
+        staging_store: staging_store_fake.InMemoryStagingStore,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        document = models.UploadedDocument("file-emf", "first.docx")
+        monkeypatch.setattr(parser, "parse_docx", _refuse_unsupported)
+
+        await staging_service.handle_callback(document)
+        await staging_service.validate_and_parse(document)
+
+        staged_document = await staging_store.get("file-emf")
+        assert staged_document is not None
+        assert staged_document.parsing_status == models.ParsingStatus.FAILED
+        assert staged_document.parse_problems == (UNSUPPORTED_EMF,)
+        assert (
+            staged_document.parse_error_code
+            == errors.ParseErrorCode.UNSUPPORTED_CONTENT
+        )
+        assert staged_document.parse_error is not None
+        assert "cannot show" in staged_document.parse_error
 
 
 class TestChecksAreCounted:
@@ -132,7 +169,7 @@ class TestChecksAreCounted:
 
         def _raise_parse_error(_source: bytes) -> parsing_models.MarkdownDocument:
             msg = "corrupted zip archive"
-            raise errors.DocumentParseError(msg)
+            raise errors.DocumentParseError(msg, code=errors.ParseErrorCode.NOT_A_ZIP)
 
         monkeypatch.setattr(parser, "parse_docx", _raise_parse_error)
         await staging_service.handle_callback(document)
@@ -142,6 +179,30 @@ class TestChecksAreCounted:
         counted.assert_called_once_with(
             upload_metrics.PARSE_METRIC, 1, {"Outcome": "invalid"}
         )
+        timed.assert_not_called()
+
+    async def test_unsupported_content_is_counted_with_each_problem(
+        self, staging_service, monkeypatch, counted, timed
+    ):
+        document = models.UploadedDocument("file-1", "first.docx")
+        monkeypatch.setattr(parser, "parse_docx", _refuse_unsupported)
+        await staging_service.handle_callback(document)
+
+        await staging_service.validate_and_parse(document)
+
+        assert counted.call_args_list == [
+            mock.call(
+                upload_metrics.PROBLEM_METRIC,
+                1,
+                {
+                    "Code": "unsupported_picture",
+                    "Severity": "error",
+                    "Stage": "upload",
+                    "Format": "emf",
+                },
+            ),
+            mock.call(upload_metrics.PARSE_METRIC, 1, {"Outcome": "unsupported"}),
+        ]
         timed.assert_not_called()
 
     async def test_a_check_that_itself_fails_is_counted_and_still_raises(
@@ -211,7 +272,9 @@ class TestMultiFileUpload:
         def _parse_docx(source: bytes) -> parsing_models.MarkdownDocument | None:
             if source == b"first-bytes":
                 reason = "not a Word document"
-                raise errors.DocumentParseError(reason)
+                raise errors.DocumentParseError(
+                    reason, code=errors.ParseErrorCode.NOT_A_ZIP
+                )
             return None
 
         monkeypatch.setattr(parser, "parse_docx", _parse_docx)

@@ -13,9 +13,24 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.guidance.documents.staging import models, store
+from app.guidance.parsing import errors, problems
 from app.guidance.parsing import models as parsing_models
 
+UNSUPPORTED_WMF = problems.Problem(
+    code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+    severity=problems.Severity.ERROR,
+    locations=(
+        problems.Location(section_number="1", section_heading="Applying"),
+        problems.Location(section_number="3.2", section_heading="Paying"),
+    ),
+    details={"format": "wmf", "count": 2},
+)
+
 RETENTION_SECONDS = 14400
+
+REFUSED_WRITE = "The document store refused a write"
+UNEXPECTED = models.SaveErrorCode.UNEXPECTED
+UNSUPPORTED = models.SaveErrorCode.UNSUPPORTED_CONTENT
 
 
 @pytest.fixture
@@ -106,13 +121,32 @@ class TestMarkFailed:
 
         await staging_store.claim(file_id, "scanned/corrupted.docx")
 
-        await staging_store.mark_failed(file_id, "Corrupted archive header")
+        await staging_store.mark_failed(
+            file_id, "Corrupted archive header", errors.ParseErrorCode.NOT_A_ZIP
+        )
 
         staged_document = await staging_store.get(file_id)
 
         assert staged_document is not None
         assert staged_document.parsing_status == models.ParsingStatus.FAILED
         assert staged_document.parse_error == "Corrupted archive header"
+        assert staged_document.parse_error_code == errors.ParseErrorCode.NOT_A_ZIP
+        assert staged_document.parse_problems == ()
+
+    async def test_keeps_every_problem_found(self, staging_store):
+        file_id = f"test-file-problems-{uuid.uuid4()}"
+        await staging_store.claim(file_id, "scanned/pictures.docx")
+
+        await staging_store.mark_failed(
+            file_id,
+            "The guide has pictures...",
+            errors.ParseErrorCode.UNSUPPORTED_CONTENT,
+            (UNSUPPORTED_WMF,),
+        )
+
+        staged_document = await staging_store.get(file_id)
+        assert staged_document is not None
+        assert staged_document.parse_problems == (UNSUPPORTED_WMF,)
 
 
 class TestGet:
@@ -232,7 +266,9 @@ class TestReserveIds:
         file_id = f"reserve-{uuid.uuid4()}"
         await staging_store.claim(file_id, f"upload/{file_id}")
         if failed:
-            await staging_store.mark_failed(file_id, "not a .docx")
+            await staging_store.mark_failed(
+                file_id, "not a .docx", errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            )
 
         assert await staging_store.reserve_ids(file_id) is None
         raw = await mongo_database[store.COLLECTION_NAME].find_one({"_id": file_id})
@@ -312,7 +348,7 @@ class TestSaving:
         file_id = f"save-{uuid.uuid4()}"
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         assert await staging_store.start_saving(file_id) is True
         assert (await staging_store.get(file_id)).save_error is None
@@ -403,11 +439,42 @@ class TestSaving:
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
 
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         staged = await staging_store.get(file_id)
         assert staged.saving_status == models.SavingStatus.FAILED
-        assert staged.save_error == "The document store refused a write"
+        assert staged.save_error == REFUSED_WRITE
+        assert staged.save_error_code == UNEXPECTED
+        assert staged.save_problems == ()
+
+    async def test_a_save_refused_for_its_content_keeps_its_problems(
+        self, staging_store
+    ):
+        file_id = f"save-{uuid.uuid4()}"
+        await self._reserved(staging_store, file_id)
+        await staging_store.start_saving(file_id)
+
+        await staging_store.fail_saving(
+            file_id, "The guide has pictures...", UNSUPPORTED, (UNSUPPORTED_WMF,)
+        )
+
+        staged = await staging_store.get(file_id)
+        assert staged.save_problems == (UNSUPPORTED_WMF,)
+
+    async def test_starting_a_save_again_clears_its_problems(self, staging_store):
+        file_id = f"save-{uuid.uuid4()}"
+        await self._reserved(staging_store, file_id)
+        await staging_store.start_saving(file_id)
+        await staging_store.fail_saving(
+            file_id, "The guide has pictures...", UNSUPPORTED, (UNSUPPORTED_WMF,)
+        )
+
+        await staging_store.start_saving(file_id)
+
+        staged = await staging_store.get(file_id)
+        assert staged.save_error is None
+        assert staged.save_error_code is None
+        assert staged.save_problems == ()
 
     async def test_starting_a_save_keeps_its_record_for_the_retention_again(
         self, staging_store, mongo_database
@@ -437,7 +504,7 @@ class TestSaving:
         await staging_store.start_saving(file_id)
         await staging_store.promote(file_id)
 
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         staged = await staging_store.get(file_id)
         assert staged.saving_status == models.SavingStatus.COMPLETE
@@ -450,13 +517,14 @@ class TestSaving:
         file_id = f"save-{uuid.uuid4()}"
         await self._reserved(staging_store, file_id)
         await staging_store.start_saving(file_id)
-        await staging_store.fail_saving(file_id, "The document store refused a write")
+        await staging_store.fail_saving(file_id, REFUSED_WRITE, UNEXPECTED)
 
         await staging_store.promote(file_id)
 
         staged = await staging_store.get(file_id)
         assert staged.saving_status == models.SavingStatus.COMPLETE
         assert staged.save_error is None
+        assert staged.save_error_code is None
 
     async def test_promoting_the_file_marks_its_save_complete(self, staging_store):
         file_id = f"save-{uuid.uuid4()}"

@@ -1,6 +1,17 @@
 from datetime import UTC, datetime
 
 from app.guidance.documents.staging import models
+from app.guidance.parsing import errors, problems
+
+UNSUPPORTED_EMF = problems.Problem(
+    code=problems.ProblemCode.UNSUPPORTED_PICTURE,
+    severity=problems.Severity.ERROR,
+    locations=(
+        problems.Location(section_number="2.1", section_heading="Checking a claim"),
+        problems.Location(section_number="A", section_heading="Annex A forms"),
+    ),
+    details={"format": "emf", "count": 3},
+)
 
 
 class TestStagedDocument:
@@ -36,6 +47,8 @@ class TestStagedDocument:
                 "https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1"
             ),
             "parse_error": None,
+            "parse_error_code": None,
+            "parse_problems": [],
             "document_id": None,
             "version_id": None,
             "promoted_at": None,
@@ -43,6 +56,8 @@ class TestStagedDocument:
             "save_steps_completed": None,
             "save_steps_total": None,
             "save_error": None,
+            "save_error_code": None,
+            "save_problems": [],
         }
 
         reconstituted = models.StagedDocument.from_document(doc)
@@ -67,6 +82,66 @@ class TestStagedDocument:
         assert staged_document.version is None
         assert staged_document.last_modified is None
         assert staged_document.parse_error is None
+        assert staged_document.parse_problems == ()
+        assert staged_document.save_problems == ()
+        assert staged_document.parse_error_code is None
+        assert staged_document.save_error_code is None
+
+    def test_codes_read_back_as_they_were_stored(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="staged-codes",
+            parsing_status=models.ParsingStatus.FAILED,
+            path="upload/staged-codes",
+            created_at=created_at,
+            updated_at=created_at,
+            parse_error="Source is not a Word document.",
+            parse_error_code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT,
+            save_error="422 no guide title",
+            save_error_code=models.SaveErrorCode.INDEX_REFUSED,
+        )
+
+        doc = staged_document.to_document()
+
+        assert doc["parse_error_code"] == "not_a_word_document"
+        assert doc["save_error_code"] == "index_refused"
+        assert models.StagedDocument.from_document(doc) == staged_document
+
+    def test_problems_read_back_as_they_were_stored(self):
+        created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
+        staged_document = models.StagedDocument(
+            file_id="staged-emf",
+            parsing_status=models.ParsingStatus.FAILED,
+            path="upload/staged-emf",
+            created_at=created_at,
+            updated_at=created_at,
+            parse_error="The guide has pictures in a format the hub cannot show.",
+            parse_problems=(UNSUPPORTED_EMF,),
+            save_problems=(UNSUPPORTED_EMF,),
+        )
+
+        doc = staged_document.to_document()
+
+        assert doc["parse_problems"] == [
+            {
+                "code": "unsupported_picture",
+                "severity": "error",
+                "locations": [
+                    {
+                        "section_number": "2.1",
+                        "section_heading": "Checking a claim",
+                        "excerpt": None,
+                    },
+                    {
+                        "section_number": "A",
+                        "section_heading": "Annex A forms",
+                        "excerpt": None,
+                    },
+                ],
+                "details": {"format": "emf", "count": 3},
+            }
+        ]
+        assert models.StagedDocument.from_document(doc) == staged_document
 
     def test_how_far_saving_has_got_reads_back_as_it_was_stored(self):
         created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)

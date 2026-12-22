@@ -12,7 +12,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.guidance.documents.staging import models, store
+from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
+from app.guidance.parsing import problems as parse_problems
 
 
 class InMemoryStagingStore(store.StagingStore):
@@ -56,11 +58,19 @@ class InMemoryStagingStore(store.StagingStore):
             updated_at=datetime.now(UTC),
         )
 
-    async def mark_failed(self, file_id: str, reason: str) -> None:
+    async def mark_failed(
+        self,
+        file_id: str,
+        reason: str,
+        code: errors.ParseErrorCode,
+        problems: tuple[parse_problems.Problem, ...] = (),
+    ) -> None:
         self.records[file_id] = replace(
             self.records[file_id],
             parsing_status=models.ParsingStatus.FAILED,
             parse_error=reason,
+            parse_error_code=code,
+            parse_problems=problems,
             updated_at=datetime.now(UTC),
         )
 

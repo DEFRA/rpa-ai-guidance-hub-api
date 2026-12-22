@@ -564,6 +564,36 @@
         "title": "ListedLink",
         "type": "object"
       },
+      "LocationResponse": {
+        "description": "Where in the guide a problem is.",
+        "properties": {
+          "excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
+          "sectionHeading": {
+            "title": "Sectionheading",
+            "type": "string"
+          },
+          "sectionNumber": {
+            "title": "Sectionnumber",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectionNumber",
+          "sectionHeading"
+        ],
+        "title": "LocationResponse",
+        "type": "object"
+      },
       "Match": {
         "description": "Where the words match in a text, from `start` up to `end`, and the words there\nas the text has them.",
         "properties": {
@@ -813,6 +843,18 @@
         ],
         "title": "OptionCount",
         "type": "object"
+      },
+      "ParseErrorCode": {
+        "description": "The reason a file could not be parsed.",
+        "enum": [
+          "not_a_zip",
+          "not_an_office_package",
+          "not_a_word_document",
+          "malformed_xml",
+          "unsupported_content"
+        ],
+        "title": "ParseErrorCode",
+        "type": "string"
       },
       "ParsingStatus": {
         "enum": [
@@ -1202,6 +1244,53 @@
         "title": "Preferences",
         "type": "object"
       },
+      "ProblemCode": {
+        "enum": [
+          "unsupported_picture"
+        ],
+        "title": "ProblemCode",
+        "type": "string"
+      },
+      "ProblemResponse": {
+        "description": "One thing wrong with the guide: what, how bad, and where.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ProblemCode"
+          },
+          "details": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Details",
+            "type": "object"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/LocationResponse"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "locations",
+          "details"
+        ],
+        "title": "ProblemResponse",
+        "type": "object"
+      },
       "Reach": {
         "description": "How many links, in how many guides, a choice for one of them changes.",
         "properties": {
@@ -1382,6 +1471,26 @@
         "title": "RemoveOperation",
         "type": "object"
       },
+      "SaveErrorCode": {
+        "description": "The reason a save failed.",
+        "enum": [
+          "not_a_zip",
+          "not_an_office_package",
+          "not_a_word_document",
+          "malformed_xml",
+          "unsupported_content",
+          "source_refused",
+          "source_missing",
+          "misfiled_version",
+          "overtaken_version",
+          "content_missing",
+          "index_refused",
+          "not_started",
+          "unexpected"
+        ],
+        "title": "SaveErrorCode",
+        "type": "string"
+      },
       "SavingStatus": {
         "description": "How far saving the document this file converts into has got.\n\nNone on a record means no save has been started.",
         "enum": [
@@ -1420,6 +1529,14 @@
         ],
         "title": "SectionMatches",
         "type": "object"
+      },
+      "Severity": {
+        "enum": [
+          "error",
+          "warning"
+        ],
+        "title": "Severity",
+        "type": "string"
       },
       "SignedIn": {
         "description": "Someone who has just signed in, as the UI knows them from their token.",
@@ -1550,6 +1667,23 @@
             ],
             "title": "Parsingerror"
           },
+          "parsingErrorCode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParseErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parsingProblems": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemResponse"
+            },
+            "title": "Parsingproblems",
+            "type": "array"
+          },
           "parsingStatus": {
             "$ref": "#/components/schemas/ParsingStatus"
           },
@@ -1575,6 +1709,23 @@
               }
             ],
             "title": "Saveerror"
+          },
+          "saveErrorCode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaveErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saveProblems": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemResponse"
+            },
+            "title": "Saveproblems",
+            "type": "array"
           },
           "saveStepsCompleted": {
             "anyOf": [
