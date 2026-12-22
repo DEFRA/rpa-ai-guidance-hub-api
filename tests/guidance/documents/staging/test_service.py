@@ -78,7 +78,7 @@ class TestValidateAndParse:
 
         staged_document = await staging_store.get("file-1")
         assert staged_document is not None
-        assert staged_document.parsing_status == models.ParsingStatus.COMPLETE
+        assert staged_document.processing.status == models.ProcessingStatus.COMPLETE
         assert staged_document.title == "Parsed Title"
         assert staged_document.version == "1.0"
 
@@ -105,9 +105,10 @@ class TestValidateAndParse:
 
         staged_document = await staging_store.get("file-corrupt")
         assert staged_document is not None
-        assert staged_document.parsing_status == models.ParsingStatus.FAILED
-        assert staged_document.parse_error == "corrupted zip archive"
-        assert staged_document.parse_error_code == errors.ParseErrorCode.NOT_A_ZIP
+        assert staged_document.processing.status == models.ProcessingStatus.FAILED
+        assert staged_document.processing.error == models.ProcessingFailure(
+            code=models.ProcessingErrorCode.NOT_A_ZIP, message="corrupted zip archive"
+        )
         # Metadata extraction must not run against a document that failed validation.
         assert parse_minimal_calls == []
 
@@ -126,16 +127,15 @@ class TestValidateAndParse:
         staged_document = await staging_store.get("file-emf")
 
         assert staged_document is not None
-        assert staged_document.parsing_status == models.ParsingStatus.FAILED
-        assert staged_document.parse_problems == (UNSUPPORTED_EMF,)
+        assert staged_document.processing.status == models.ProcessingStatus.FAILED
+        assert staged_document.processing.error.problems == (UNSUPPORTED_EMF,)
 
         assert (
-            staged_document.parse_error_code
+            staged_document.processing.error.code
             == errors.ParseErrorCode.UNSUPPORTED_CONTENT
         )
 
-        assert staged_document.parse_error is not None
-        assert "cannot show" in staged_document.parse_error
+        assert "cannot show" in staged_document.processing.error.message
 
 
 class TestChecksAreCounted:
@@ -226,7 +226,7 @@ class TestChecksAreCounted:
         timed.assert_not_called()
         staged = await staging_store.get("file-1")
         assert staged is not None
-        assert staged.parsing_status == models.ParsingStatus.IN_PROGRESS
+        assert staged.processing.status == models.ProcessingStatus.IN_PROGRESS
 
 
 class TestMultiFileUpload:
@@ -262,10 +262,10 @@ class TestMultiFileUpload:
 
         assert first_status is not None
         assert first_status.title == "First"
-        assert first_status.parsing_status == models.ParsingStatus.COMPLETE
+        assert first_status.processing.status == models.ProcessingStatus.COMPLETE
         assert second_status is not None
         assert second_status.title == "Second"
-        assert second_status.parsing_status == models.ParsingStatus.COMPLETE
+        assert second_status.processing.status == models.ProcessingStatus.COMPLETE
 
     async def test_one_file_failing_to_validate_does_not_affect_the_other(
         self, staging_service, monkeypatch: pytest.MonkeyPatch
@@ -297,9 +297,9 @@ class TestMultiFileUpload:
         second_status = await staging_service.get_staged_doc("second-file")
 
         assert first_status is not None
-        assert first_status.parsing_status == models.ParsingStatus.FAILED
+        assert first_status.processing.status == models.ProcessingStatus.FAILED
         assert second_status is not None
-        assert second_status.parsing_status == models.ParsingStatus.COMPLETE
+        assert second_status.processing.status == models.ProcessingStatus.COMPLETE
 
 
 class TestGetStagedDoc:

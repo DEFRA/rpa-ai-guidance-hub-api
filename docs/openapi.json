@@ -843,27 +843,6 @@
         "title": "OptionCount",
         "type": "object"
       },
-      "ParseErrorCode": {
-        "enum": [
-          "not_a_zip",
-          "not_an_office_package",
-          "not_a_word_document",
-          "malformed_xml",
-          "unsupported_content"
-        ],
-        "title": "ParseErrorCode",
-        "type": "string"
-      },
-      "ParsingStatus": {
-        "enum": [
-          "pending",
-          "in_progress",
-          "complete",
-          "failed"
-        ],
-        "title": "ParsingStatus",
-        "type": "string"
-      },
       "Person": {
         "description": "Someone the auth provider knows.\n\nThe id is the machine identifier and is what anything should match on; the\ndisplay name is carried beside it so that a listing can say who made a version\nwithout asking a directory. That name is a copy taken at the time and will go\nstale if the person is renamed, which is the price of not needing the directory.",
         "properties": {
@@ -1288,6 +1267,130 @@
         "title": "ProblemResponse",
         "type": "object"
       },
+      "ProcessingErrorCode": {
+        "enum": [
+          "not_a_zip",
+          "not_an_office_package",
+          "not_a_word_document",
+          "malformed_xml",
+          "unsupported_content",
+          "source_refused",
+          "source_missing",
+          "misfiled_version",
+          "overtaken_version",
+          "content_missing",
+          "index_refused",
+          "not_started",
+          "unexpected"
+        ],
+        "title": "ProcessingErrorCode",
+        "type": "string"
+      },
+      "ProcessingErrorResponse": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ProcessingErrorCode"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemResponse"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "problems"
+        ],
+        "title": "ProcessingErrorResponse",
+        "type": "object"
+      },
+      "ProcessingResponse": {
+        "description": "The stage a file is at, and how far that has got: `complete` means ready to\nsubmit at `parse`, and saved at `save`.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingErrorResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ProcessingStage"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProcessingStatus"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingStepsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stage",
+          "status"
+        ],
+        "title": "ProcessingResponse",
+        "type": "object"
+      },
+      "ProcessingStage": {
+        "enum": [
+          "parse",
+          "save"
+        ],
+        "title": "ProcessingStage",
+        "type": "string"
+      },
+      "ProcessingStatus": {
+        "description": "How far the stage a file is at has got.",
+        "enum": [
+          "pending",
+          "in_progress",
+          "complete",
+          "failed"
+        ],
+        "title": "ProcessingStatus",
+        "type": "string"
+      },
+      "ProcessingStepsResponse": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "completed"
+        ],
+        "title": "ProcessingStepsResponse",
+        "type": "object"
+      },
       "Reach": {
         "description": "How many links, in how many guides, a choice for one of them changes.",
         "properties": {
@@ -1468,35 +1571,6 @@
         "title": "RemoveOperation",
         "type": "object"
       },
-      "SaveErrorCode": {
-        "enum": [
-          "not_a_zip",
-          "not_an_office_package",
-          "not_a_word_document",
-          "malformed_xml",
-          "unsupported_content",
-          "source_refused",
-          "source_missing",
-          "misfiled_version",
-          "overtaken_version",
-          "content_missing",
-          "index_refused",
-          "not_started",
-          "unexpected"
-        ],
-        "title": "SaveErrorCode",
-        "type": "string"
-      },
-      "SavingStatus": {
-        "description": "How far saving the document this file converts into has got.\n\nNone on a record means no save has been started.",
-        "enum": [
-          "in_progress",
-          "complete",
-          "failed"
-        ],
-        "title": "SavingStatus",
-        "type": "string"
-      },
       "SectionMatches": {
         "description": "A section's matches, in its text as a reader sees it. The section is known by\nits anchor, as pins and bookmarks know it; the introduction has none.",
         "properties": {
@@ -1652,36 +1726,8 @@
             ],
             "title": "Lastmodified"
           },
-          "parsingError": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parsingerror"
-          },
-          "parsingErrorCode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ParseErrorCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "parsingProblems": {
-            "items": {
-              "$ref": "#/components/schemas/ProblemResponse"
-            },
-            "title": "Parsingproblems",
-            "type": "array"
-          },
-          "parsingStatus": {
-            "$ref": "#/components/schemas/ParsingStatus"
+          "processing": {
+            "$ref": "#/components/schemas/ProcessingResponse"
           },
           "promotedAt": {
             "anyOf": [
@@ -1694,66 +1740,6 @@
               }
             ],
             "title": "Promotedat"
-          },
-          "saveError": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Saveerror"
-          },
-          "saveErrorCode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SaveErrorCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "saveProblems": {
-            "items": {
-              "$ref": "#/components/schemas/ProblemResponse"
-            },
-            "title": "Saveproblems",
-            "type": "array"
-          },
-          "saveStepsCompleted": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Savestepscompleted"
-          },
-          "saveStepsTotal": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Savestepstotal"
-          },
-          "savingStatus": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SavingStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "title": {
             "anyOf": [
@@ -1780,7 +1766,7 @@
         },
         "required": [
           "fileId",
-          "parsingStatus"
+          "processing"
         ],
         "title": "StagedDocumentResponse",
         "type": "object"

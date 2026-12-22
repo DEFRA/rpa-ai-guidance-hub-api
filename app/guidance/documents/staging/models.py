@@ -7,18 +7,25 @@ from enum import StrEnum
 from typing import Any
 
 from app.guidance import ids
-from app.guidance.parsing import errors, problems
+from app.guidance.parsing import problems
 
 
-class ParsingStatus(StrEnum):
+class ProcessingStage(StrEnum):
+    PARSE = "parse"
+    SAVE = "save"
+
+
+class ProcessingStatus(StrEnum):
+    """How far the stage a file is at has got."""
+
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETE = "complete"
     FAILED = "failed"
 
 
-class SaveErrorCode(StrEnum):
-    # These have the same values as ParseErrorCode, which a save records them from.
+class ProcessingErrorCode(StrEnum):
+    # These have the same values as ParseErrorCode, which either stage records them from.
     NOT_A_ZIP = "not_a_zip"
     NOT_AN_OFFICE_PACKAGE = "not_an_office_package"
     NOT_A_WORD_DOCUMENT = "not_a_word_document"
@@ -37,17 +44,6 @@ class SaveErrorCode(StrEnum):
     UNEXPECTED = "unexpected"
 
 
-class SavingStatus(StrEnum):
-    """How far saving the document this file converts into has got.
-
-    None on a record means no save has been started.
-    """
-
-    IN_PROGRESS = "in_progress"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
 @dataclass(frozen=True)
 class UploadedDocument:
     """A file cdp-uploader has scanned and delivered: what it is called, and where."""
@@ -57,9 +53,90 @@ class UploadedDocument:
 
 
 @dataclass(frozen=True)
+class ProcessingSteps:
+    """A save's steps: one write per picture and one for the Markdown."""
+
+    completed: int
+    # None until the save has read the file, and so knows how many there are.
+    total: int | None = None
+
+    def to_document(self) -> dict[str, Any]:
+        return {"completed": self.completed, "total": self.total}
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> ProcessingSteps:
+        return cls(completed=document["completed"], total=document["total"])
+
+
+@dataclass(frozen=True)
+class ProcessingFailure:
+    """Why a stage failed. Only a parse says which problems it found."""
+
+    code: ProcessingErrorCode
+    message: str
+    problems: tuple[problems.Problem, ...] = ()
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "code": self.code.value,
+            "message": self.message,
+            "problems": [problem.to_document() for problem in self.problems],
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> ProcessingFailure:
+        return cls(
+            code=ProcessingErrorCode(document["code"]),
+            message=document["message"],
+            problems=tuple(
+                problems.Problem.from_document(problem)
+                for problem in document["problems"]
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class Processing:
+    """The stage a file is at. It is parsed, then saved as a document once a user
+    submits it, so being at the save stage means its parse completed."""
+
+    stage: ProcessingStage
+    status: ProcessingStatus
+    steps: ProcessingSteps | None = None
+    error: ProcessingFailure | None = None
+
+    @property
+    def is_parsed(self) -> bool:
+        return (
+            self.stage == ProcessingStage.SAVE
+            or self.status == ProcessingStatus.COMPLETE
+        )
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "stage": self.stage.value,
+            "status": self.status.value,
+            "steps": self.steps.to_document() if self.steps else None,
+            "error": self.error.to_document() if self.error else None,
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> Processing:
+        steps = document.get("steps")
+        error = document.get("error")
+
+        return cls(
+            stage=ProcessingStage(document["stage"]),
+            status=ProcessingStatus(document["status"]),
+            steps=ProcessingSteps.from_document(steps) if steps else None,
+            error=ProcessingFailure.from_document(error) if error else None,
+        )
+
+
+@dataclass(frozen=True)
 class StagedDocument:
     file_id: ids.FileId
-    parsing_status: ParsingStatus
+    processing: Processing
     path: str
     created_at: datetime
     updated_at: datetime
@@ -68,28 +145,17 @@ class StagedDocument:
     last_modified: datetime | None = None
     # The link to the document by its SharePoint Document ID, if the file has one.
     document_id_link: str | None = None
-    parse_error: str | None = None
-    parse_error_code: errors.ParseErrorCode | None = None
-    parse_problems: tuple[problems.Problem, ...] = ()
     # The ids a document made from this file is stored under, reserved the first
     # time it is created and reused by every attempt after (see store.reserve_ids).
     document_id: ids.DocumentId | None = None
     version_id: ids.VersionId | None = None
     # When the document made from this file was committed (see store.promote).
     promoted_at: datetime | None = None
-    # Saving that document: started once (see store.start_saving), counted in steps -
-    # one write per picture and one for the Markdown - and finished or failed.
-    saving_status: SavingStatus | None = None
-    save_steps_completed: int | None = None
-    save_steps_total: int | None = None
-    save_error: str | None = None
-    save_error_code: SaveErrorCode | None = None
-    save_problems: tuple[problems.Problem, ...] = ()
 
     def to_document(self) -> dict[str, Any]:
         return {
             "_id": self.file_id,
-            "parsing_status": self.parsing_status.value,
+            "processing": self.processing.to_document(),
             "path": self.path,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -97,20 +163,9 @@ class StagedDocument:
             "version": self.version,
             "last_modified": self.last_modified,
             "document_id_link": self.document_id_link,
-            "parse_error": self.parse_error,
-            "parse_error_code": _value(self.parse_error_code),
-            "parse_problems": [
-                problem.to_document() for problem in self.parse_problems
-            ],
             "document_id": self.document_id,
             "version_id": self.version_id,
             "promoted_at": self.promoted_at,
-            "saving_status": self.saving_status.value if self.saving_status else None,
-            "save_steps_completed": self.save_steps_completed,
-            "save_steps_total": self.save_steps_total,
-            "save_error": self.save_error,
-            "save_error_code": _value(self.save_error_code),
-            "save_problems": [problem.to_document() for problem in self.save_problems],
         }
 
     @classmethod
@@ -139,7 +194,7 @@ class StagedDocument:
 
         return cls(
             file_id=document["_id"],
-            parsing_status=ParsingStatus(document["parsing_status"]),
+            processing=Processing.from_document(document["processing"]),
             path=document["path"],
             created_at=created_at,
             updated_at=updated_at,
@@ -147,39 +202,7 @@ class StagedDocument:
             version=document.get("version", None),
             last_modified=last_modified,
             document_id_link=document.get("document_id_link", None),
-            parse_error=document.get("parse_error", None),
-            parse_error_code=_code(errors.ParseErrorCode, document),
-            parse_problems=_problems(document.get("parse_problems")),
             document_id=document.get("document_id", None),
             version_id=document.get("version_id", None),
             promoted_at=promoted_at,
-            saving_status=(
-                SavingStatus(document["saving_status"])
-                if document.get("saving_status")
-                else None
-            ),
-            save_steps_completed=document.get("save_steps_completed"),
-            save_steps_total=document.get("save_steps_total"),
-            save_error=document.get("save_error"),
-            save_error_code=_code(SaveErrorCode, document, "save_error_code"),
-            save_problems=_problems(document.get("save_problems")),
         )
-
-
-def _value(code: StrEnum | None) -> str | None:
-    return code.value if code else None
-
-
-def _code[Code: StrEnum](
-    kind: type[Code], document: Mapping[str, Any], key: str = "parse_error_code"
-) -> Code | None:
-    # Records written before codes were kept have none.
-    value = document.get(key)
-
-    return kind(value) if value else None
-
-
-def _problems(
-    documents: list[Mapping[str, Any]] | None,
-) -> tuple[problems.Problem, ...]:
-    return tuple(problems.Problem.from_document(problem) for problem in documents or [])

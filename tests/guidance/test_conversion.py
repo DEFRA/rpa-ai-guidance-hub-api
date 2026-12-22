@@ -183,7 +183,8 @@ class TestConvertingAnUpload:
 
         assert await records.find(database, job.document_id) is not None
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "complete"
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "complete")
         assert staged.promoted_at is not None
 
     @pytest.mark.usefixtures("converts")
@@ -253,7 +254,10 @@ class TestConvertingAnUpload:
         await handler(body, last_delivery=False)
 
         during = await asyncio.wrap_future(seen[0])
-        assert (during.save_steps_completed, during.save_steps_total) == (1, 3)
+        assert (during.processing.steps.completed, during.processing.steps.total) == (
+            1,
+            3,
+        )
 
     async def test_goes_on_when_a_step_cannot_be_recorded(
         self, handler, body, job, database, staging, converts, mocker, caplog
@@ -383,7 +387,8 @@ class TestConvertingAnUpload:
 
         await handler(body, last_delivery=False)
 
-        assert (await staging.get(job.file_id)).saving_status == "failed"
+        processing = (await staging.get(job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "failed")
 
     async def test_delivered_again_gives_search_the_version_it_could_not_give(
         self, handler, body, job, staging, search, converts
@@ -399,7 +404,8 @@ class TestConvertingAnUpload:
 
         assert [version.id for version, _ in search.indexed] == [job.version_id]
         converts.assert_called_once()
-        assert (await staging.get(job.file_id)).saving_status == "complete"
+        processing = (await staging.get(job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "complete")
 
 
 _FIRST_CONTENT = (
@@ -491,7 +497,8 @@ class TestConvertingAnUploadIntoANewVersion:
 
         await handler(next_job.model_dump_json(by_alias=True), last_delivery=False)
 
-        assert (await staging.get(next_job.file_id)).saving_status == "failed"
+        processing = (await staging.get(next_job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "failed")
         versions = await records.versions_of(database, job.document_id)
         assert [version.id for version in versions] == [job.version_id]
 
@@ -570,7 +577,8 @@ class TestConvertingAnUploadIntoANewVersion:
 
         await handler(third_job.model_dump_json(by_alias=True), last_delivery=False)
 
-        assert (await staging.get(third_job.file_id)).saving_status == "failed"
+        processing = (await staging.get(third_job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "failed")
         versions = await records.versions_of(database, job.document_id)
         assert [version.id for version in versions] == [
             next_job.version_id,
@@ -590,7 +598,8 @@ class TestConvertingAnUploadIntoANewVersion:
 
         await handler(other_job.model_dump_json(by_alias=True), last_delivery=False)
 
-        assert (await staging.get(other_job.file_id)).saving_status == "failed"
+        processing = (await staging.get(other_job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "failed")
         versions = await records.versions_of(database, job.document_id)
         assert [version.id for version in versions] == [
             next_job.version_id,
@@ -680,8 +689,9 @@ class TestAFailureRetryingCannotFix:
         await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "failed"
-        assert staged.save_error == str(failure)
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert staged.processing.error.message == str(failure)
 
     @pytest.mark.parametrize(
         ("failure", "code"),
@@ -728,7 +738,7 @@ class TestAFailureRetryingCannotFix:
         await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.save_error_code == code
+        assert staged.processing.error.code == code
 
     def test_every_kind_has_a_code(self):
         assert set(conversion._UNFIXABLE) == {  # noqa: SLF001
@@ -752,8 +762,9 @@ class TestAFailureRetryingCannotFix:
         await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "failed"
-        assert "not well-formed XML" in staged.save_error
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert "not well-formed XML" in staged.processing.error.message
 
     async def test_includes_a_guide_holding_pictures_it_cannot_show(
         self, handler, body, job, staging, mocker
@@ -768,12 +779,11 @@ class TestAFailureRetryingCannotFix:
         await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "failed"
-        assert "cannot show" in staged.save_error
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert "cannot show" in staged.processing.error.message
 
-        [problem] = staged.save_problems
-        assert problem.code == "unsupported_picture"
-        assert problem.details == {"format": "wmf", "count": 1}
+        assert staged.processing.error.code == "unsupported_content"
 
         counted.assert_any_call(
             "ParseProblem",
@@ -803,7 +813,8 @@ class TestAFailureRetryingCannotFix:
 
         await handler(body, last_delivery=False)
 
-        assert (await staging.get(job.file_id)).saving_status == "failed"
+        processing = (await staging.get(job.file_id)).processing
+        assert (processing.stage, processing.status) == ("save", "failed")
         assert await records.find(database, job.document_id) is None
 
     @pytest.mark.usefixtures("converts")
@@ -815,8 +826,9 @@ class TestAFailureRetryingCannotFix:
         await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "failed"
-        assert staged.save_error == "422 no guide title"
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert staged.processing.error.message == "422 no guide title"
 
     @pytest.mark.usefixtures("converts")
     async def test_is_counted_as_unfixable(self, handler, body, search, counted, timed):
@@ -858,9 +870,9 @@ class TestAnyOtherFailure:
             await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "in_progress"
-        assert staged.save_error is None
-        assert staged.save_error_code is None
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "in_progress")
+        assert staged.processing.error is None
 
     @pytest.mark.usefixtures("converts")
     async def test_includes_search_failing_so_the_save_is_not_marked(
@@ -872,7 +884,8 @@ class TestAnyOtherFailure:
             await handler(body, last_delivery=False)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "in_progress"
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "in_progress")
         assert staged.promoted_at is None
 
     async def test_on_its_last_delivery_is_recorded_too(
@@ -886,9 +899,13 @@ class TestAnyOtherFailure:
             await handler(body, last_delivery=True)
 
         staged = await staging.get(job.file_id)
-        assert staged.saving_status == "failed"
-        assert staged.save_error == "database unavailable"
-        assert staged.save_error_code == staging_models.SaveErrorCode.UNEXPECTED
+        processing = staged.processing
+        assert (processing.stage, processing.status) == ("save", "failed")
+        assert staged.processing.error.message == "database unavailable"
+        assert (
+            staged.processing.error.code
+            == staging_models.ProcessingErrorCode.UNEXPECTED
+        )
 
     @pytest.mark.parametrize(
         ("last_delivery", "outcome"),

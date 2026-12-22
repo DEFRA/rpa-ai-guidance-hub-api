@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from app.guidance.documents.staging import models
-from app.guidance.parsing import errors, problems
+from app.guidance.parsing import problems
 
 UNSUPPORTED_EMF = problems.Problem(
     code=problems.ProblemCode.UNSUPPORTED_PICTURE,
@@ -21,7 +23,10 @@ class TestStagedDocument:
         last_modified = datetime(2026, 3, 4, 10, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="staged-123",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.COMPLETE,
+            ),
             path="scanned/staged.docx",
             created_at=created_at,
             updated_at=updated_at,
@@ -29,14 +34,18 @@ class TestStagedDocument:
             version="1.0.0",
             last_modified=last_modified,
             document_id_link="https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1",
-            parse_error=None,
         )
 
         doc = staged_document.to_document()
 
         assert doc == {
             "_id": "staged-123",
-            "parsing_status": "complete",
+            "processing": {
+                "stage": "parse",
+                "status": "complete",
+                "steps": None,
+                "error": None,
+            },
             "path": "scanned/staged.docx",
             "created_at": created_at,
             "updated_at": updated_at,
@@ -46,18 +55,9 @@ class TestStagedDocument:
             "document_id_link": (
                 "https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1"
             ),
-            "parse_error": None,
-            "parse_error_code": None,
-            "parse_problems": [],
             "document_id": None,
             "version_id": None,
             "promoted_at": None,
-            "saving_status": None,
-            "save_steps_completed": None,
-            "save_steps_total": None,
-            "save_error": None,
-            "save_error_code": None,
-            "save_problems": [],
         }
 
         reconstituted = models.StagedDocument.from_document(doc)
@@ -68,7 +68,7 @@ class TestStagedDocument:
         updated_at = datetime(2026, 9, 10, 12, 5, 0, tzinfo=UTC)
         doc = {
             "_id": "staged-bare",
-            "parsing_status": "in_progress",
+            "processing": {"stage": "parse", "status": "in_progress"},
             "path": "scanned/bare.docx",
             "created_at": created_at,
             "updated_at": updated_at,
@@ -77,52 +77,59 @@ class TestStagedDocument:
         staged_document = models.StagedDocument.from_document(doc)
 
         assert staged_document.file_id == "staged-bare"
-        assert staged_document.parsing_status == models.ParsingStatus.IN_PROGRESS
+        assert staged_document.processing.status == models.ProcessingStatus.IN_PROGRESS
         assert staged_document.title is None
         assert staged_document.version is None
         assert staged_document.last_modified is None
-        assert staged_document.parse_error is None
-        assert staged_document.parse_problems == ()
-        assert staged_document.save_problems == ()
-        assert staged_document.parse_error_code is None
-        assert staged_document.save_error_code is None
+        assert staged_document.processing.error is None
 
-    def test_codes_read_back_as_they_were_stored(self):
+    def test_an_error_reads_back_as_it_was_stored(self):
         created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="staged-codes",
-            parsing_status=models.ParsingStatus.FAILED,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.NOT_A_WORD_DOCUMENT,
+                    message="Source is not a Word document.",
+                ),
+            ),
             path="upload/staged-codes",
             created_at=created_at,
             updated_at=created_at,
-            parse_error="Source is not a Word document.",
-            parse_error_code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT,
-            save_error="422 no guide title",
-            save_error_code=models.SaveErrorCode.INDEX_REFUSED,
         )
 
         doc = staged_document.to_document()
 
-        assert doc["parse_error_code"] == "not_a_word_document"
-        assert doc["save_error_code"] == "index_refused"
+        assert doc["processing"]["error"] == {
+            "code": "not_a_word_document",
+            "message": "Source is not a Word document.",
+            "problems": [],
+        }
         assert models.StagedDocument.from_document(doc) == staged_document
 
     def test_problems_read_back_as_they_were_stored(self):
         created_at = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="staged-emf",
-            parsing_status=models.ParsingStatus.FAILED,
+            processing=models.Processing(
+                stage=models.ProcessingStage.PARSE,
+                status=models.ProcessingStatus.FAILED,
+                error=models.ProcessingFailure(
+                    code=models.ProcessingErrorCode.UNSUPPORTED_CONTENT,
+                    message="The guide has pictures in a format the hub cannot show.",
+                    problems=(UNSUPPORTED_EMF,),
+                ),
+            ),
             path="upload/staged-emf",
             created_at=created_at,
             updated_at=created_at,
-            parse_error="The guide has pictures in a format the hub cannot show.",
-            parse_problems=(UNSUPPORTED_EMF,),
-            save_problems=(UNSUPPORTED_EMF,),
         )
 
         doc = staged_document.to_document()
 
-        assert doc["parse_problems"] == [
+        assert doc["processing"]["error"]["problems"] == [
             {
                 "code": "unsupported_picture",
                 "severity": "error",
@@ -147,33 +154,43 @@ class TestStagedDocument:
         created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)
         staged_document = models.StagedDocument(
             file_id="staged-saving",
-            parsing_status=models.ParsingStatus.COMPLETE,
+            processing=models.Processing(
+                stage=models.ProcessingStage.SAVE,
+                status=models.ProcessingStatus.IN_PROGRESS,
+                steps=models.ProcessingSteps(completed=12, total=74),
+            ),
             path="upload/staged-saving",
             created_at=created_at,
             updated_at=created_at,
-            saving_status=models.SavingStatus.IN_PROGRESS,
-            save_steps_completed=12,
-            save_steps_total=74,
         )
 
         doc = staged_document.to_document()
 
-        assert doc["saving_status"] == "in_progress"
-        assert (doc["save_steps_completed"], doc["save_steps_total"]) == (12, 74)
+        assert doc["processing"] == {
+            "stage": "save",
+            "status": "in_progress",
+            "steps": {"completed": 12, "total": 74},
+            "error": None,
+        }
         assert models.StagedDocument.from_document(doc) == staged_document
 
-    def test_a_record_from_before_saving_was_tracked_reads_back_with_none(self):
-        created_at = datetime(2026, 10, 7, 12, 0, 0, tzinfo=UTC)
-        doc = {
-            "_id": "staged-old",
-            "parsing_status": "complete",
-            "path": "upload/staged-old",
-            "created_at": created_at,
-            "updated_at": created_at,
-        }
 
-        staged_document = models.StagedDocument.from_document(doc)
+class TestProcessing:
+    @pytest.mark.parametrize(
+        ("stage", "status", "parsed"),
+        [
+            ("parse", "pending", False),
+            ("parse", "in_progress", False),
+            ("parse", "failed", False),
+            ("parse", "complete", True),
+            ("save", "in_progress", True),
+            ("save", "failed", True),
+            ("save", "complete", True),
+        ],
+    )
+    def test_is_parsed_from_the_end_of_its_parse_on(self, stage, status, parsed):
+        processing = models.Processing(
+            stage=models.ProcessingStage(stage), status=models.ProcessingStatus(status)
+        )
 
-        assert staged_document.saving_status is None
-        assert staged_document.save_steps_completed is None
-        assert staged_document.save_error is None
+        assert processing.is_parsed is parsed

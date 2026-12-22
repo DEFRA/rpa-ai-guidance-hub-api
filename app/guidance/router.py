@@ -508,10 +508,10 @@ async def _reserved(
             detail=f"File {source.file_id} is not part of upload {source.upload_id}",
         )
 
-    if staged.parsing_status != staging_models.ParsingStatus.COMPLETE:
+    if not staged.processing.is_parsed:
         raise fastapi.HTTPException(
             status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail=f"File {source.file_id} is {staged.parsing_status}, not parsed",
+            detail=f"File {source.file_id} is {staged.processing.status}, not parsed",
         )
 
     reserved = await staging.reserve_ids(source.file_id, document_id)
@@ -587,7 +587,7 @@ async def _sent(
         await staging.fail_saving(
             job.file_id,
             "The conversion could not be started",
-            staging_models.SaveErrorCode.NOT_STARTED,
+            staging_models.ProcessingErrorCode.NOT_STARTED,
         )
 
         raise fastapi.HTTPException(

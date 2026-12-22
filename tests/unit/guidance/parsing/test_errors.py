@@ -35,9 +35,9 @@ def test_each_failure_carries_its_code(
     assert raised.value.code is code
 
 
-def test_a_save_can_be_recorded_with_every_parse_code():
-    """Conversion records a parse failure's code as a save code of the same value."""
+def test_every_parse_code_can_be_recorded():
+    """Both stages record a parse failure's code as the one of the same value."""
     parse_codes = {code.value for code in errors.ParseErrorCode}
-    save_codes = {code.value for code in staging_models.SaveErrorCode}
+    recorded_codes = {code.value for code in staging_models.ProcessingErrorCode}
 
-    assert parse_codes <= save_codes
+    assert parse_codes <= recorded_codes

@@ -37,7 +37,7 @@ from app.guidance import (
 )
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import upload_metrics
-from app.guidance.parsing import errors, problems
+from app.guidance.parsing import errors
 from app.search import search_service
 
 if TYPE_CHECKING:
@@ -52,13 +52,13 @@ logger = logging.getLogger(__name__)
 
 # What converting an upload, or giving its version to search, raises that retrying
 # cannot fix, and the code each is recorded with. A DocumentParseError carries its own.
-_SAVE_CODES: dict[type[Exception], staging_models.SaveErrorCode] = {
-    service.SourceRefusedError: staging_models.SaveErrorCode.SOURCE_REFUSED,
-    service.SourceMissingError: staging_models.SaveErrorCode.SOURCE_MISSING,
-    records.MisfiledVersionError: staging_models.SaveErrorCode.MISFILED_VERSION,
-    records.OvertakenVersionError: staging_models.SaveErrorCode.OVERTAKEN_VERSION,
-    section_ids.ContentMissingError: staging_models.SaveErrorCode.CONTENT_MISSING,
-    search_service.IndexRefusedError: staging_models.SaveErrorCode.INDEX_REFUSED,
+_SAVE_CODES: dict[type[Exception], staging_models.ProcessingErrorCode] = {
+    service.SourceRefusedError: staging_models.ProcessingErrorCode.SOURCE_REFUSED,
+    service.SourceMissingError: staging_models.ProcessingErrorCode.SOURCE_MISSING,
+    records.MisfiledVersionError: staging_models.ProcessingErrorCode.MISFILED_VERSION,
+    records.OvertakenVersionError: staging_models.ProcessingErrorCode.OVERTAKEN_VERSION,
+    section_ids.ContentMissingError: staging_models.ProcessingErrorCode.CONTENT_MISSING,
+    search_service.IndexRefusedError: staging_models.ProcessingErrorCode.INDEX_REFUSED,
 }
 
 _UNFIXABLE: tuple[type[Exception], ...] = (errors.DocumentParseError, *_SAVE_CODES)
@@ -92,9 +92,9 @@ def _count_failure(outcome: str) -> None:
     metrics.counter(FAILED_METRIC, 1, {"Outcome": outcome})
 
 
-def _save_code(unfixable: Exception) -> staging_models.SaveErrorCode:
+def _save_code(unfixable: Exception) -> staging_models.ProcessingErrorCode:
     if isinstance(unfixable, errors.DocumentParseError):
-        return staging_models.SaveErrorCode(unfixable.code.value)
+        return staging_models.ProcessingErrorCode(unfixable.code.value)
 
     return next(
         code for kind, code in _SAVE_CODES.items() if isinstance(unfixable, kind)
@@ -241,15 +241,12 @@ class ConversionHandler:
             # Counted first, so it is counted even when MongoDB is down.
             _count_failure("unfixable")
 
-            found: tuple[problems.Problem, ...] = ()
             if isinstance(unfixable, errors.UnsupportedContentError):
-                found = unfixable.problems
-
-            for problem in found:
-                upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
+                for problem in unfixable.problems:
+                    upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
 
             await self._staging.fail_saving(
-                job.file_id, str(unfixable), _save_code(unfixable), found
+                job.file_id, str(unfixable), _save_code(unfixable)
             )
 
         except Exception as failure:
@@ -259,7 +256,7 @@ class ConversionHandler:
                 await self._staging.fail_saving(
                     job.file_id,
                     str(failure),
-                    staging_models.SaveErrorCode.UNEXPECTED,
+                    staging_models.ProcessingErrorCode.UNEXPECTED,
                 )
 
             raise

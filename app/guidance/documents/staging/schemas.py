@@ -9,7 +9,7 @@ from pydantic.alias_generators import to_camel
 
 from app.guidance import ids
 from app.guidance.documents.staging import models
-from app.guidance.parsing import errors, problems
+from app.guidance.parsing import problems
 
 logger = logging.getLogger(__name__)
 
@@ -136,14 +136,67 @@ class ProblemResponse(pydantic.BaseModel):
         )
 
 
+class ProcessingStepsResponse(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    completed: int
+    # None until the save has read the file, and so knows how many there are.
+    total: int | None = None
+
+
+class ProcessingErrorResponse(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    code: models.ProcessingErrorCode
+    message: str
+    # What the parse found wrong, and where. A save has none.
+    problems: list[ProblemResponse]
+
+    @classmethod
+    def from_failure(cls, failure: models.ProcessingFailure) -> ProcessingErrorResponse:
+        return cls(
+            code=failure.code,
+            message=failure.message,
+            problems=[
+                ProblemResponse.from_problem(problem) for problem in failure.problems
+            ],
+        )
+
+
+class ProcessingResponse(pydantic.BaseModel):
+    """The stage a file is at, and how far that has got: `complete` means ready to
+    submit at `parse`, and saved at `save`."""
+
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    stage: models.ProcessingStage
+    status: models.ProcessingStatus
+    # Set once a save starts: how many of its writes are done, out of how many.
+    steps: ProcessingStepsResponse | None = None
+    error: ProcessingErrorResponse | None = None
+
+    @classmethod
+    def from_processing(cls, processing: models.Processing) -> ProcessingResponse:
+        steps = processing.steps
+        error = processing.error
+
+        return cls(
+            stage=processing.stage,
+            status=processing.status,
+            steps=(
+                ProcessingStepsResponse(completed=steps.completed, total=steps.total)
+                if steps
+                else None
+            ),
+            error=ProcessingErrorResponse.from_failure(error) if error else None,
+        )
+
+
 class StagedDocumentResponse(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     file_id: ids.FileId
-    parsing_status: models.ParsingStatus
-    parsing_error: str | None = None
-    parsing_error_code: errors.ParseErrorCode | None = None
-    parsing_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
+    processing: ProcessingResponse
     title: str | None = None
     version: str | None = None
     last_modified: datetime | None = None
@@ -154,14 +207,6 @@ class StagedDocumentResponse(pydantic.BaseModel):
     # /guides can tell whether it finished anyway.
     document_id: ids.DocumentId | None = None
     promoted_at: datetime | None = None
-    # Saving that document, once started: how many of its steps are done out of
-    # how many (a write per picture, then the Markdown), and why it failed if it did.
-    saving_status: models.SavingStatus | None = None
-    save_steps_completed: int | None = None
-    save_steps_total: int | None = None
-    save_error: str | None = None
-    save_error_code: models.SaveErrorCode | None = None
-    save_problems: list[ProblemResponse] = pydantic.Field(default_factory=list)
 
     @classmethod
     def from_staged_document(
@@ -169,26 +214,11 @@ class StagedDocumentResponse(pydantic.BaseModel):
     ) -> StagedDocumentResponse:
         return cls(
             file_id=staged_document.file_id,
-            parsing_status=staged_document.parsing_status,
-            parsing_error=staged_document.parse_error,
-            parsing_error_code=staged_document.parse_error_code,
-            parsing_problems=[
-                ProblemResponse.from_problem(problem)
-                for problem in staged_document.parse_problems
-            ],
+            processing=ProcessingResponse.from_processing(staged_document.processing),
             title=staged_document.title,
             version=staged_document.version,
             last_modified=staged_document.last_modified,
             document_id_link=staged_document.document_id_link,
             document_id=staged_document.document_id,
             promoted_at=staged_document.promoted_at,
-            saving_status=staged_document.saving_status,
-            save_steps_completed=staged_document.save_steps_completed,
-            save_steps_total=staged_document.save_steps_total,
-            save_error=staged_document.save_error,
-            save_error_code=staged_document.save_error_code,
-            save_problems=[
-                ProblemResponse.from_problem(problem)
-                for problem in staged_document.save_problems
-            ],
         )

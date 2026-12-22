@@ -57,8 +57,7 @@ class StagingStore(Protocol):
         self,
         file_id: ids.FileId,
         reason: str,
-        code: staging_models.SaveErrorCode,
-        problems: tuple[parse_problems.Problem, ...] = (),
+        code: staging_models.ProcessingErrorCode,
     ) -> None: ...
 
 
@@ -80,11 +79,14 @@ class MongoStagingStore:
             await self._collection.update_one(
                 {
                     "_id": file_id,
-                    "parsing_status": staging_models.ParsingStatus.PENDING.value,
+                    "processing.status": staging_models.ProcessingStatus.PENDING.value,
                 },
                 {
                     "$set": {
-                        "parsing_status": staging_models.ParsingStatus.IN_PROGRESS.value,
+                        "processing.stage": staging_models.ProcessingStage.PARSE.value,
+                        "processing.status": (
+                            staging_models.ProcessingStatus.IN_PROGRESS.value
+                        ),
                         "updated_at": now,
                         "expires_at": now + timedelta(seconds=self._retention_seconds),
                     },
@@ -105,7 +107,7 @@ class MongoStagingStore:
             {"_id": file_id},
             {
                 "$set": {
-                    "parsing_status": staging_models.ParsingStatus.COMPLETE.value,
+                    "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
                     "title": info.title,
                     "version": info.version,
                     "last_modified": info.last_modified,
@@ -123,14 +125,21 @@ class MongoStagingStore:
         code: errors.ParseErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
     ) -> None:
+        processing = staging_models.Processing(
+            stage=staging_models.ProcessingStage.PARSE,
+            status=staging_models.ProcessingStatus.FAILED,
+            error=staging_models.ProcessingFailure(
+                code=staging_models.ProcessingErrorCode(code.value),
+                message=reason,
+                problems=problems,
+            ),
+        )
+
         await self._collection.update_one(
             {"_id": file_id},
             {
                 "$set": {
-                    "parsing_status": staging_models.ParsingStatus.FAILED.value,
-                    "parse_error": reason,
-                    "parse_error_code": code.value,
-                    "parse_problems": [problem.to_document() for problem in problems],
+                    "processing": processing.to_document(),
                     "updated_at": datetime.now(UTC),
                 }
             },
@@ -166,7 +175,8 @@ class MongoStagingStore:
         await self._collection.update_one(
             {
                 "_id": file_id,
-                "parsing_status": staging_models.ParsingStatus.COMPLETE.value,
+                "processing.stage": staging_models.ProcessingStage.PARSE.value,
+                "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
                 "document_id": {"$exists": False},
             },
             {
@@ -181,7 +191,7 @@ class MongoStagingStore:
         staged = await self.get(file_id)
         if (
             staged is None
-            or staged.parsing_status != staging_models.ParsingStatus.COMPLETE
+            or not staged.processing.is_parsed
             or staged.document_id is None
         ):
             return None
@@ -204,10 +214,9 @@ class MongoStagingStore:
             {
                 "$set": {
                     "promoted_at": now,
-                    "saving_status": staging_models.SavingStatus.COMPLETE.value,
-                    "save_error": None,
-                    "save_error_code": None,
-                    "save_problems": [],
+                    "processing.stage": staging_models.ProcessingStage.SAVE.value,
+                    "processing.status": staging_models.ProcessingStatus.COMPLETE.value,
+                    "processing.error": None,
                     "updated_at": now,
                 }
             },
@@ -229,34 +238,36 @@ class MongoStagingStore:
             reserved.
         """
         now = datetime.now(UTC)
-        in_progress = staging_models.SavingStatus.IN_PROGRESS.value
+        save = staging_models.ProcessingStage.SAVE.value
+        started = staging_models.Processing(
+            stage=staging_models.ProcessingStage.SAVE,
+            status=staging_models.ProcessingStatus.IN_PROGRESS,
+            steps=staging_models.ProcessingSteps(completed=0),
+        )
         result = await self._collection.update_one(
             {
                 "_id": file_id,
                 "document_id": {"$exists": True},
                 "$or": [
+                    {"processing.stage": staging_models.ProcessingStage.PARSE.value},
                     {
-                        "saving_status": {
-                            "$nin": [
-                                in_progress,
-                                staging_models.SavingStatus.COMPLETE.value,
-                            ]
-                        }
+                        "processing.stage": save,
+                        "processing.status": (
+                            staging_models.ProcessingStatus.FAILED.value
+                        ),
                     },
                     {
-                        "saving_status": in_progress,
+                        "processing.stage": save,
+                        "processing.status": (
+                            staging_models.ProcessingStatus.IN_PROGRESS.value
+                        ),
                         "updated_at": {"$lt": now - _STALE_SAVE},
                     },
                 ],
             },
             {
                 "$set": {
-                    "saving_status": in_progress,
-                    "save_steps_completed": 0,
-                    "save_steps_total": None,
-                    "save_error": None,
-                    "save_error_code": None,
-                    "save_problems": [],
+                    "processing": started.to_document(),
                     "updated_at": now,
                     "expires_at": now + timedelta(seconds=self._retention_seconds),
                 }
@@ -269,12 +280,13 @@ class MongoStagingStore:
         self, file_id: ids.FileId, completed: int, total: int
     ) -> None:
         """Record how many of the save's steps are done, out of how many."""
+        steps = staging_models.ProcessingSteps(completed=completed, total=total)
+
         await self._collection.update_one(
             {"_id": file_id},
             {
                 "$set": {
-                    "save_steps_completed": completed,
-                    "save_steps_total": total,
+                    "processing.steps": steps.to_document(),
                     "updated_at": datetime.now(UTC),
                 }
             },
@@ -285,25 +297,33 @@ class MongoStagingStore:
         self,
         file_id: ids.FileId,
         reason: str,
-        code: staging_models.SaveErrorCode,
-        problems: tuple[parse_problems.Problem, ...] = (),
+        code: staging_models.ProcessingErrorCode,
     ) -> None:
         """Record that the save failed, and why. It can be started again.
 
         A save already complete stays so: its document exists, whatever an overlapping
         delivery of the same message then does.
         """
+        save = staging_models.ProcessingStage.SAVE.value
+        failure = staging_models.ProcessingFailure(code=code, message=reason)
+
         await self._collection.update_one(
             {
                 "_id": file_id,
-                "saving_status": {"$ne": staging_models.SavingStatus.COMPLETE.value},
+                "$nor": [
+                    {
+                        "processing.stage": save,
+                        "processing.status": (
+                            staging_models.ProcessingStatus.COMPLETE.value
+                        ),
+                    }
+                ],
             },
             {
                 "$set": {
-                    "saving_status": staging_models.SavingStatus.FAILED.value,
-                    "save_error": reason,
-                    "save_error_code": code.value,
-                    "save_problems": [problem.to_document() for problem in problems],
+                    "processing.stage": save,
+                    "processing.status": staging_models.ProcessingStatus.FAILED.value,
+                    "processing.error": failure.to_document(),
                     "updated_at": datetime.now(UTC),
                 }
             },
