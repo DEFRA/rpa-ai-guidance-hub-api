@@ -30,8 +30,8 @@ from app.entrypoints.fastapi import app
 from app.guidance import conversion, models, records, router, service
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
+from app.guidance.parsing import errors
 from app.guidance.parsing import problems as parse_problems
-from app.guidance.parsing.errors import DocumentParseError, ParseErrorCode
 from app.search import search_service
 from tests.fakes import search_index as fake_search_index
 from tests.fakes import submitter as fake_submitter
@@ -729,7 +729,9 @@ class TestWhenTheSaveFails:
         [
             service.SourceRefusedError("not the bucket"),
             service.SourceMissingError("nothing there"),
-            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
         ],
     )
     def test_the_failure_and_its_reason_are_recorded(
@@ -748,8 +750,8 @@ class TestWhenTheSaveFails:
     ):
         """Neither half: both records are written only after the content is stored,
         so a conversion that fails must leave no record of either."""
-        converts.side_effect = DocumentParseError(
-            "not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT
+        converts.side_effect = errors.DocumentParseError(
+            "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
         )
 
         client.post("/guides", json=_request())
@@ -761,7 +763,9 @@ class TestWhenTheSaveFails:
         self, client, converts, documents, staging
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
             converts.return_value,
         ]
         client.post("/guides", json=_request())
@@ -973,8 +977,8 @@ class TestTheStagedFileIsPromoted:
     def test_not_when_the_conversion_fails(self, client, staging, converts):
         """Nothing was committed: the record keeps its ids for the next attempt, and
         is not promoted."""
-        converts.side_effect = DocumentParseError(
-            "not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT
+        converts.side_effect = errors.DocumentParseError(
+            "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
         )
 
         client.post("/guides", json=_request())
@@ -1376,7 +1380,9 @@ class TestAddingAVersionToADocument:
         self, client, document, converts, staging, versions
     ):
         converts.side_effect = [
-            DocumentParseError("not a .docx", code=ParseErrorCode.NOT_A_WORD_DOCUMENT),
+            errors.DocumentParseError(
+                "not a .docx", code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
+            ),
             converts.return_value,
         ]
         client.post(f"/guides/{document}/versions", json=self._next())

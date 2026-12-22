@@ -37,7 +37,7 @@ from app.guidance import (
 )
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import upload_metrics
-from app.guidance.parsing import errors
+from app.guidance.parsing import errors, problems
 from app.search import search_service
 
 if TYPE_CHECKING:
@@ -60,6 +60,7 @@ _SAVE_CODES: dict[type[Exception], staging_models.SaveErrorCode] = {
     section_ids.ContentMissingError: staging_models.SaveErrorCode.CONTENT_MISSING,
     search_service.IndexRefusedError: staging_models.SaveErrorCode.INDEX_REFUSED,
 }
+
 _UNFIXABLE: tuple[type[Exception], ...] = (errors.DocumentParseError, *_SAVE_CODES)
 
 
@@ -239,13 +240,14 @@ class ConversionHandler:
             logger.warning("Could not save file %s: %s", job.file_id, unfixable)
             # Counted first, so it is counted even when MongoDB is down.
             _count_failure("unfixable")
-            found = (
-                unfixable.problems
-                if isinstance(unfixable, errors.UnsupportedContentError)
-                else ()
-            )
+
+            found: tuple[problems.Problem, ...] = ()
+            if isinstance(unfixable, errors.UnsupportedContentError):
+                found = unfixable.problems
+
             for problem in found:
                 upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
+
             await self._staging.fail_saving(
                 job.file_id, str(unfixable), _save_code(unfixable), found
             )

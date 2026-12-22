@@ -40,6 +40,7 @@ class StagingService:
         elapsed = (time.perf_counter() - started) * 1000
 
         upload_metrics.parsed(outcome)
+
         if outcome is upload_metrics.Parse.PARSED:
             upload_metrics.parse_duration(elapsed)
 
@@ -55,21 +56,28 @@ class StagingService:
             # open-the-package check, so a corrupted file is caught here and
             # parse_minimal below is never reached for one.
             await asyncio.to_thread(parser.parse_docx, doc_bytes)
+
         except errors.UnsupportedContentError as exc:
             logger.warning("File %s has unsupported content: %s", document.file_id, exc)
+
             for problem in exc.problems:
                 upload_metrics.problem(problem, upload_metrics.Stage.UPLOAD)
+
             await self._store.mark_failed(
                 document.file_id, str(exc), exc.code, exc.problems
             )
+
             return upload_metrics.Parse.UNSUPPORTED
+
         except errors.DocumentParseError as exc:
             logger.warning("Failed to validate file %s: %s", document.file_id, exc)
             await self._store.mark_failed(document.file_id, str(exc), exc.code)
+
             return upload_metrics.Parse.INVALID
 
         info = await asyncio.to_thread(parser.parse_minimal, doc_bytes)
         await self._store.mark_complete(document.file_id, info)
+
         return upload_metrics.Parse.PARSED
 
     async def get_staged_doc(self, file_id: ids.FileId) -> models.StagedDocument | None:

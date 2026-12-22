@@ -6,9 +6,9 @@ one go rather than one per upload.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Any
 
 from app.guidance.parsing import models
@@ -23,7 +23,7 @@ class Severity(enum.StrEnum):
     WARNING = "warning"
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class Location:
     section_number: str
     section_heading: str
@@ -45,12 +45,12 @@ class Location:
         )
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class Problem:
     code: ProblemCode
     severity: Severity
     locations: tuple[Location, ...] = ()
-    details: Mapping[str, str | int] = field(default_factory=dict)
+    details: Mapping[str, str | int] = dataclasses.field(default_factory=dict)
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -155,7 +155,9 @@ def summary(problems: list[Problem]) -> str:
             f"{location.section_number} {location.section_heading}"
             for location in problem.locations
         )
+
         lines.append(f"{count} {picture_format} {pictures}, in {places}.")
 
     lines.append(_FIX)
+
     return " ".join(lines)

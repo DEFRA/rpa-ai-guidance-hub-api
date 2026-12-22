@@ -770,9 +770,11 @@ class TestAFailureRetryingCannotFix:
         staged = await staging.get(job.file_id)
         assert staged.saving_status == "failed"
         assert "cannot show" in staged.save_error
+
         [problem] = staged.save_problems
         assert problem.code == "unsupported_picture"
         assert problem.details == {"format": "wmf", "count": 1}
+
         counted.assert_any_call(
             "ParseProblem",
             1,

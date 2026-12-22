@@ -159,21 +159,25 @@ def _open(source: bytes) -> docx.document.Document:
     """
     try:
         return docx.Document(io.BytesIO(source))
+
     except zipfile.BadZipFile as exc:
         msg = "Source is not a .docx file: it is not a zip archive."
         raise errors.DocumentParseError(
             msg, code=errors.ParseErrorCode.NOT_A_ZIP
         ) from exc
+
     except KeyError as exc:
         msg = "Source is not a .docx file: the zip archive is not an Office package."
         raise errors.DocumentParseError(
             msg, code=errors.ParseErrorCode.NOT_AN_OFFICE_PACKAGE
         ) from exc
+
     except (ValueError, PackageNotFoundError) as exc:
         msg = "Source is not a Word document."
         raise errors.DocumentParseError(
             msg, code=errors.ParseErrorCode.NOT_A_WORD_DOCUMENT
         ) from exc
+
     except lxml.etree.XMLSyntaxError as exc:
         msg = "Source is not a readable Word document: a part is not well-formed XML."
         raise errors.DocumentParseError(

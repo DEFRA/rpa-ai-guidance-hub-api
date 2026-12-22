@@ -7,6 +7,7 @@ from tests.fixtures import word_documents
 def _refused(source: bytes) -> errors.UnsupportedContentError:
     with pytest.raises(errors.UnsupportedContentError) as raised:
         parser.parse_docx(source)
+
     return raised.value
 
 
@@ -45,12 +46,15 @@ class TestUnsupportedPictures:
         refused = _refused(source)
 
         by_format = {problem.details["format"]: problem for problem in refused.problems}
+
         assert by_format.keys() == {"emf", "wmf"}
+
         assert by_format["emf"].details["count"] == 3
         assert [
             (location.section_number, location.section_heading)
             for location in by_format["emf"].locations
         ] == [("1", "Applying"), ("3", "Paying")]
+
         assert [location.section_number for location in by_format["wmf"].locations] == [
             "2"
         ]

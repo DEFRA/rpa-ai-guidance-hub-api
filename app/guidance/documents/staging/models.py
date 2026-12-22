@@ -175,6 +175,7 @@ def _code[Code: StrEnum](
 ) -> Code | None:
     # Records written before codes were kept have none.
     value = document.get(key)
+
     return kind(value) if value else None
 
 

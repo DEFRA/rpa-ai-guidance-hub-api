@@ -124,13 +124,16 @@ class TestValidateAndParse:
         await staging_service.validate_and_parse(document)
 
         staged_document = await staging_store.get("file-emf")
+
         assert staged_document is not None
         assert staged_document.parsing_status == models.ParsingStatus.FAILED
         assert staged_document.parse_problems == (UNSUPPORTED_EMF,)
+
         assert (
             staged_document.parse_error_code
             == errors.ParseErrorCode.UNSUPPORTED_CONTENT
         )
+
         assert staged_document.parse_error is not None
         assert "cannot show" in staged_document.parse_error
 
@@ -186,6 +189,7 @@ class TestChecksAreCounted:
     ):
         document = models.UploadedDocument("file-1", "first.docx")
         monkeypatch.setattr(parser, "parse_docx", _refuse_unsupported)
+
         await staging_service.handle_callback(document)
 
         await staging_service.validate_and_parse(document)

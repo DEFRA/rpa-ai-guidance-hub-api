@@ -145,6 +145,7 @@ class TestMarkFailed:
         )
 
         staged_document = await staging_store.get(file_id)
+
         assert staged_document is not None
         assert staged_document.parse_problems == (UNSUPPORTED_WMF,)
 
@@ -459,6 +460,7 @@ class TestSaving:
         )
 
         staged = await staging_store.get(file_id)
+
         assert staged.save_problems == (UNSUPPORTED_WMF,)
 
     async def test_starting_a_save_again_clears_its_problems(self, staging_store):
@@ -472,6 +474,7 @@ class TestSaving:
         await staging_store.start_saving(file_id)
 
         staged = await staging_store.get(file_id)
+
         assert staged.save_error is None
         assert staged.save_error_code is None
         assert staged.save_problems == ()

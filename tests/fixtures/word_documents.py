@@ -11,7 +11,7 @@ from xml.sax import saxutils
 
 import docx
 from docx.opc import packuri
-from docx.oxml.ns import qn
+from docx.oxml import ns
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -44,6 +44,7 @@ def not_an_office_package() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as target:
         target.writestr("notes.txt", "Not a document")
+
     return buffer.getvalue()
 
 
@@ -147,6 +148,7 @@ def with_pictures(
 
     for heading, formats in sections:
         document.add_heading(heading, level=1)
+
         for picture_format in formats:
             _add_picture(
                 document, document.add_paragraph(), picture_format, next(serial)
@@ -154,6 +156,7 @@ def with_pictures(
 
     buffer = io.BytesIO()
     document.save(buffer)
+
     return buffer.getvalue()
 
 
@@ -164,6 +167,7 @@ def _add_picture(
     serial: int,
 ) -> None:
     run = paragraph.add_run()
+
     # python-docx shares one part between identical pictures, so a serial after the
     # PNG's end, which its reader ignores, keeps each in a part of its own.
     run.add_picture(io.BytesIO(_PNG + str(serial).encode()))
@@ -171,8 +175,9 @@ def _add_picture(
     if picture_format == "png":
         return
 
-    embed = next(run._r.iter(qn("a:blip"))).get(qn("r:embed"))  # noqa: SLF001
+    embed = next(run._r.iter(ns.qn("a:blip"))).get(ns.qn("r:embed"))  # noqa: SLF001
     part = document.part.related_parts[embed]
+
     part.partname = packuri.PackURI(f"/word/media/picture{serial}.{picture_format}")
     part._content_type = _METAFILE_TYPES[picture_format]  # noqa: SLF001
     part._blob = f"{picture_format} picture {serial}".encode()  # noqa: SLF001

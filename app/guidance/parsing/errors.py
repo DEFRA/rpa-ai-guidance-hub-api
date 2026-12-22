@@ -31,4 +31,5 @@ class UnsupportedContentError(DocumentParseError):
             parse_problems.summary(problems),
             code=ParseErrorCode.UNSUPPORTED_CONTENT,
         )
+
         self.problems = tuple(problems)
