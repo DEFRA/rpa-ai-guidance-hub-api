@@ -1,6 +1,5 @@
 # Set default values for build arguments
 ARG PORT=8085
-ARG PORT_DEBUG=8086
 
 FROM defradigital/python-development:2.10.0-python3.14.10 AS development
 
@@ -19,10 +18,9 @@ RUN --mount=type=cache,target=/home/nonroot/.cache/uv,uid=1000,gid=1000 \
 
 COPY --chown=nonroot:nonroot logging-dev.json .
 
-ARG PORT=8085
-ARG PORT_DEBUG=8086
+ARG PORT
 ENV PORT=${PORT}
-EXPOSE ${PORT} ${PORT_DEBUG}
+EXPOSE ${PORT}
 
 CMD [ "/home/nonroot/.venv/bin/rpa-ai-guidance-hub-api" ]
 

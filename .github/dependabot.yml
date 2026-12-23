@@ -21,6 +21,7 @@ updates:
     versioning-strategy: increase
 
     allow:
+      # Include transitive updates, as pyproject.toml does not pin them
       - dependency-type: all
 
   - package-ecosystem: github-actions
@@ -41,6 +42,9 @@ updates:
 
   - package-ecosystem: docker
     directory: /
+
+    cooldown:
+      default-days: 7
 
     groups:
       docker:
