@@ -32,6 +32,6 @@ jobs:
           fetch-depth: 0
 
       - name: Build and Publish
-        uses: DEFRA/cdp-build-action/build@874fcab0921f697be4bba03117bba95dd9f9ba11
+        uses: DEFRA/cdp-build-action/build@e83560012e928c0161318ab9f7aeaebd9f0d77d1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
