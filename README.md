@@ -379,6 +379,9 @@ vouches for the user, so the API only checks the caller is the UI.
   3. The batch is then `ready`, or `failed` with every problem found
      (`GET /guides/staging/batches/<file id>`). An import cut short by a restart reads as
      failed after 10 minutes: upload the zip again.
+  4. `POST /guides/staging/batches/<file id>/conversions` converts the guides chosen.
+     Each goes live once its own conversion finishes, and one that is refused does not
+     stop the rest.
 
   A guide is a new version of the guide whose id the manifest gives (`guideId`), else of
   the guide with its SharePoint link, else a new guide. Guides in one manifest can share a
@@ -532,6 +535,7 @@ than given up as refused.
 | `GET: /guides/staging/batches` | The batches of guides that have not expired, newest first, with how many guides and problems each has |
 | `GET: /guides/staging/batches/{file_id}` | How far a batch of guides uploaded as one zip file has got: its guides, and what stops it (404 if unknown or expired) |
 | `POST: /guides/staging/batches/callback` | cdp-uploader callback for a zip file of guides (202; imported in the background) |
+| `POST: /guides/staging/batches/{file_id}/conversions` | Starts converting the guides chosen from a batch, which go live as each finishes (202; 409 unless it is ready); body `{"fileIds": [...], "convertedBy": {"id": ...}}` |
 
 All routes except `/health`, `/health/sqs-worker/status` and the generated docs require a token when `USE_AUTH=true`, see
 [Authentication](#authentication).

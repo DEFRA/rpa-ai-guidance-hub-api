@@ -13,7 +13,7 @@ from app.guide_batches import store
 from tests.fixtures import cdp_uploader
 
 BATCHES = "/guides/staging/batches"
-ADMIN = {"id": "admin", "name": "An Admin"}
+ADMIN = {"id": "user-1", "displayName": "Dev User"}
 
 
 async def claimed(hub) -> str:
@@ -87,3 +87,14 @@ async def saved(hub, named: dict[str, Any], content: bytes) -> dict[str, Any]:
     outcome = await saving.save_guide(new, batch_id=stored.file_id)
 
     return (await hub.http.get(f"/guides/{outcome.staged.document_id}")).json()
+
+
+async def converted(hub, batch: dict[str, Any], *file_ids: str) -> dict[str, Any]:
+    """The answer to converting `file_ids`, or every guide when none are given."""
+    chosen = file_ids or [guide["fileId"] for guide in batch["guides"]]
+    response = await hub.http.post(
+        f"{BATCHES}/{batch['fileId']}/conversions",
+        json={"fileIds": list(chosen), "convertedBy": ADMIN},
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
