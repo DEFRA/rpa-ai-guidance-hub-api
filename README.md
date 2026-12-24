@@ -417,7 +417,9 @@ mypy refuses one where another belongs:
   uuids; they become text only as an S3 prefix or on the wire, where the OpenAPI
   document says `format: uuid`. A path id that isn't a uuid is refused with 422.
 - **Other services'**, cdp-uploader's `UploadId` and `FileId`, are `str`: taken as
-  given, not claimed to be uuids. So is the signed-in user's id.
+  given, not claimed to be uuids. So is the signed-in user's id. For a guide unpacked
+  from a batch's zip file we mint both, as version 4 uuids in text, and the batch keeps
+  cdp-uploader's id for the zip file as `cdpFileId`.
 
 ### Guarding routes
 

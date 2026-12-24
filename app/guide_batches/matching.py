@@ -6,7 +6,6 @@ knows a guide by in any of its versions (`records.guides_known_by`).
 
 from __future__ import annotations
 
-import uuid
 from typing import TYPE_CHECKING
 
 from app.guidance import ids as guidance_ids
@@ -88,10 +87,10 @@ def _batch_guide(
 ) -> models.BatchGuide:
     return models.BatchGuide(
         file=guide.file,
-        # Named as cdp-uploader names an upload and its file, so that the document can
+        # Of its own, as cdp-uploader names only the zip file, so that the document can
         # be stored, staged and saved as one it delivered.
-        upload_id=guidance_ids.UploadId(str(uuid.uuid4())),
-        file_id=guidance_ids.FileId(str(uuid.uuid4())),
+        upload_id=guidance_ids.new_upload_id(),
+        file_id=guidance_ids.new_file_id(),
         version_number=guide.version_number,
         source_link=guide.source_link,
         metadata=guide.metadata,

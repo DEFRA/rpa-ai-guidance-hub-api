@@ -119,7 +119,10 @@ async def handle_callback(
     batch = await _found(database, batch_id)
 
     accepted = fastapi.Response(status_code=fastapi.status.HTTP_202_ACCEPTED)
-    if not await records.claim(database, batch_id, _retention()):
+    documents = payload.uploaded_documents()
+    cdp_file_id = documents[0].file_id if len(documents) == 1 else None
+
+    if not await records.claim(database, batch_id, _retention(), cdp_file_id):
         logger.info("Ignoring duplicate callback for guide batch %s", batch_id)
         return accepted
 
@@ -130,7 +133,7 @@ async def handle_callback(
         await records.finish(database, batch_id, [problem])
         return accepted
 
-    [zip_file] = payload.uploaded_documents()
+    [zip_file] = documents
     tasks.start(importer.run, batch_id, zip_file.s3_key)
 
     return accepted

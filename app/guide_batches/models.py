@@ -110,6 +110,7 @@ class BatchGuide:
 
     file: str
     upload_id: guidance_ids.UploadId
+    # Minted by the hub: cdp-uploader names only the zip file.
     file_id: guidance_ids.FileId
     version_number: str
     source_link: str
@@ -167,6 +168,8 @@ class GuideBatch:
     updated_at: dt.datetime
     expires_at: dt.datetime
     created_by_display_name: str | None = None
+    # cdp-uploader's id for the zip file, once it is delivered.
+    cdp_file_id: guidance_ids.FileId | None = None
     guides: tuple[BatchGuide, ...] = ()
     problems: tuple[Problem, ...] = ()
 
@@ -187,6 +190,7 @@ class GuideBatch:
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
             "expiresAt": self.expires_at,
+            "cdpFileId": self.cdp_file_id,
             "guides": [guide.to_document() for guide in self.guides],
             "problems": [problem.to_document() for problem in self.problems],
         }
@@ -201,6 +205,7 @@ class GuideBatch:
             created_at=_in_utc(document["createdAt"]),
             updated_at=_in_utc(document["updatedAt"]),
             expires_at=_in_utc(document["expiresAt"]),
+            cdp_file_id=document.get("cdpFileId"),
             guides=tuple(map(BatchGuide.from_document, document["guides"])),
             problems=tuple(map(Problem.from_document, document["problems"])),
         )

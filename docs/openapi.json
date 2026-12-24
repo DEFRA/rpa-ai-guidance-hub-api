@@ -1826,7 +1826,7 @@
         "description": "Which upload the document is, as the front end knows it.\n\nOnly names it: where the file is, and whether it parsed, are read from its\nstaging record, so the caller never says where to read from.",
         "properties": {
           "fileId": {
-            "description": "The file's id, as cdp-uploader's status reports it",
+            "description": "The file's id: cdp-uploader's, or the batch's for a guide from a batch",
             "title": "Fileid",
             "type": "string"
           },

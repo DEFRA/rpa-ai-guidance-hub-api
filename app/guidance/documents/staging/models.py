@@ -48,7 +48,8 @@ class ProcessingErrorCode(StrEnum):
 
 @dataclass(frozen=True)
 class UploadedDocument:
-    """A file cdp-uploader has scanned and delivered: what it is called, and where."""
+    """A file in the source documents bucket, delivered by cdp-uploader or unpacked from
+    a batch's zip file: what it is called, and where."""
 
     file_id: ids.FileId
     s3_key: str

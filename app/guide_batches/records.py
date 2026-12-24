@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
     import pymongo.asynchronous.database
 
+    from app.guidance import ids as guidance_ids
+
 BATCHES = "guide_batches"
 
 STOPPED = models.Problem(
@@ -83,9 +85,11 @@ async def claim(
     database: pymongo.asynchronous.database.AsyncDatabase,
     batch_id: ids.BatchId,
     retention: dt.timedelta,
+    cdp_file_id: guidance_ids.FileId | None,
 ) -> bool:
     """Start processing the batch's upload, and keep it for its retention from now.
-    Whether this call did: cdp-uploader may call back more than once."""
+    Whether this call did: cdp-uploader may call back more than once. `cdp_file_id` is
+    its id for the zip file, None unless it delivered exactly one file."""
     now = dt.datetime.now(tz=dt.UTC)
     result = await database[BATCHES].update_one(
         {"_id": batch_id, "status": models.BatchStatus.AWAITING_UPLOAD.value},
@@ -94,6 +98,7 @@ async def claim(
                 "status": models.BatchStatus.PROCESSING.value,
                 "updatedAt": now,
                 "expiresAt": now + retention,
+                "cdpFileId": cdp_file_id,
             }
         },
     )
