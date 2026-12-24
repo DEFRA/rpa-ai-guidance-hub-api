@@ -101,14 +101,17 @@ The `.env` file holds *host-side* values (for example `FLOCI_ENDPOINT_URL=http:/
 
 #### Bedrock Configuration
 
-The application uses AWS Bedrock for LLM access. The following environment variables are required:
+Bedrock is set up but not in use: this service does not call it, or any other LLM, so it sends no
+guide content to a model. `CLAUDE_SONNET_MODEL_CONFIG` is still required, because `AppConfig`
+validates it at startup.
 
-| Variable | Description | Example |
-| --- | --- | --- |
-| `AWS_REGION` | AWS region for Bedrock service | `eu-west-2` |
-| `AWS_ACCESS_KEY_ID` | AWS access key ID | Set via CDP secrets |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret access key | Set via CDP secrets |
-| `CLAUDE_SONNET_MODEL_CONFIG` | Bedrock model configuration | `anthropic.claude-sonnet-4-6,arn:aws:bedrock:eu-west-2:123456789012:application-inference-profile/fake-profile-test` |
+| Variable | Required | Description | Example |
+| --- | --- | --- | --- |
+| `AWS_REGION` | no | AWS region, shared with the other AWS services | `eu-west-2` |
+| `CLAUDE_SONNET_MODEL_CONFIG` | yes | Bedrock model configuration | `anthropic.claude-sonnet-4-6,arn:aws:bedrock:eu-west-2:123456789012:application-inference-profile/fake-profile-test` |
+
+Do not set static AWS keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) in CDP. For local
+credentials, see [Setup & Configuration](#setup--configuration).
 
 The `CLAUDE_SONNET_MODEL_CONFIG` format is: `model_id,inference_profile[,guardrail_id:guardrail_version]`
 
@@ -226,6 +229,10 @@ See the `Dockerfile` and `compose.yml` for details
 Follow the convention below for environment variables and secrets in local development.
 
 **Environment variables:** `.env` file in the project root.
+
+**AWS credentials:** The dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env.example` are enough for Floci. If you are using Bedrock, set one of these in `.env`:
+- `AWS_BEARER_TOKEN_BEDROCK`, a Bedrock API key
+- real AWS credentials. Remove `AWS_BEARER_TOKEN_BEDROCK`, which is used instead of them if it is set
 
 **Compose directory:** The `compose/` directory contains helper scripts and environment configurations:
 - `compose/floci/start.d/10-setup-resources.sh` - This script is used to set up the necessary AWS resources in the local Floci environment. It runs when the Floci container starts, ensuring that your local AWS environment is ready for development.

@@ -45,7 +45,7 @@ async def get_mongo_client() -> pymongo.AsyncMongoClient:
                 connectTimeoutMS=CONNECT_TIMEOUT_MS,
             )
 
-        logger.info("Testing MongoDB connection to %s", config.mongo_uri)
+        logger.info("Testing MongoDB connection")
         await check_connection(client)
     return client
 
@@ -64,7 +64,7 @@ async def get_db(
 async def check_connection(client: pymongo.AsyncMongoClient) -> None:
     database = await get_db(client)
     response = await database.command("ping")
-    logger.info("MongoDB PING %s", response)
+    logger.info("MongoDB PING ok=%s", response.get("ok"))
 
 
 async def _ensure_indexes(db: pymongo.asynchronous.database.AsyncDatabase) -> None:

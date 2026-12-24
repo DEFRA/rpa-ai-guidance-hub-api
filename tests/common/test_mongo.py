@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from app import config as app_config
@@ -94,3 +96,28 @@ async def test_get_db(mocker):
     result2 = await mongo.get_db(mock_client)
     assert result2 == mock_db
     assert mock_client.get_database.call_count == 1
+
+
+async def test_connecting_logs_nothing_from_the_uri(mocker, caplog):
+    mock_config = mocker.Mock()
+    mock_config.mongo_uri = (
+        "mongodb://some-user:secret@a.example:27017,b.example/?authSource=some-source"
+    )
+    mocker.patch("app.config.get_config", return_value=mock_config)
+
+    mock_client_cls = mocker.patch("app.common.mongo.pymongo.AsyncMongoClient")
+    mock_db = mocker.MagicMock()
+    mock_client_cls.return_value.get_database.return_value = mock_db
+    mock_db.command = mocker.AsyncMock(
+        return_value={"ok": 1.0, "$clusterTime": "cluster-detail"}
+    )
+    mock_db[store.COLLECTION_NAME].create_index = mocker.AsyncMock()
+
+    with caplog.at_level(logging.INFO):
+        await mongo.get_mongo_client()
+
+    assert "Testing MongoDB connection" in caplog.messages
+    assert "MongoDB PING ok=1.0" in caplog.messages
+
+    for private in ("some-user", "secret", "example", "some-source", "cluster-detail"):
+        assert private not in caplog.text
