@@ -378,6 +378,9 @@ vouches for the user, so the API only checks the caller is the UI.
   3. The batch is then `ready`, or `failed` with every problem found
      (`GET /admin/guide-batches/<batch id>`). An import cut short by a restart reads as
      failed after 10 minutes: upload the zip again.
+  4. `POST /admin/guide-batches/<batch id>/convert` converts the guides chosen. Each goes
+     live once its own conversion finishes, and one that is refused does not stop the
+     rest.
 
   A guide is a new version of the guide whose id the manifest gives (`guideId`), else of
   the guide with its SharePoint link, else a new guide. `defaults` gives the details that
@@ -529,6 +532,7 @@ than given up as refused.
 | `POST: /admin/search-index/rebuild` | Starts sending every guide's newest version to the search service (201 at once; the log says how it went); body `{"requestedBy": ...}` |
 | `POST: /admin/guide-batches` | Creates a batch of guides that awaits its zip file (201); body `{"createdBy": {"id": ..., "displayName": ...}}` |
 | `POST: /admin/guide-batches/{id}/callback` | cdp-uploader callback for a batch's zip file (202; imported in the background) |
+| `POST: /admin/guide-batches/{id}/convert` | Starts converting the guides chosen from a batch, which go live as each finishes (202; 409 unless it is ready); body `{"fileIds": [...], "convertedBy": {"id": ...}}` |
 | `GET: /admin/guide-batches/{id}` | How far a batch has got: its guides, and what stops it (404 if unknown or expired) |
 
 All routes except `/health`, `/health/sqs-worker/status` and the generated docs require a token when `USE_AUTH=true`, see

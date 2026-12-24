@@ -16,11 +16,12 @@ import fastapi
 from app import config
 from app.admin import tasks
 from app.common import mongo, s3
+from app.guidance import router as guidance_router
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import schemas as staging_schemas
 from app.guidance.documents.staging import service as staging_service
 from app.guidance.documents.staging import store as staging_store
-from app.guide_batches import ids, importing, models, records, schemas
+from app.guide_batches import converting, ids, importing, models, records, schemas
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
@@ -104,6 +105,49 @@ async def read_batch(
 ) -> schemas.BatchResponse:
     """How far the batch has got: its guides, and what stops it."""
     return await _answered(await _found(database, batch_id), staging)
+
+
+@router.post(
+    "/{batch_id}/convert",
+    status_code=fastapi.status.HTTP_202_ACCEPTED,
+    responses={
+        fastapi.status.HTTP_404_NOT_FOUND: {"description": "No such batch"},
+        fastapi.status.HTTP_409_CONFLICT: {"description": "The batch is not ready"},
+    },
+)
+async def convert_batch(
+    batch_id: ids.BatchId,
+    request: schemas.ConvertRequest,
+    database: Database,
+    staging: Staging,
+    saving_service: guidance_router.Saving,
+) -> schemas.ConvertResponse:
+    """Start converting the guides chosen, as new guides or new versions. Each goes live
+    once it is converted: follow them on the batch. One that cannot be is refused on
+    its own. Converting a guide again never saves it twice."""
+    batch = await _found(database, batch_id)
+    if batch.status is not models.BatchStatus.READY:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_409_CONFLICT,
+            detail=f"Batch {batch_id} is {batch.status}, not ready",
+        )
+
+    unknown = set(request.file_ids) - {guide.file_id for guide in batch.guides}
+    if unknown:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Not in batch {batch_id}: {', '.join(sorted(unknown))}",
+        )
+
+    chosen = [guide for guide in batch.guides if guide.file_id in request.file_ids]
+    refused = await converting.convert(
+        database, saving_service, chosen, request.converted_by
+    )
+
+    return schemas.ConvertResponse(
+        batch=await _answered(batch, staging),
+        refused=[schemas.RefusalResponse.from_model(each) for each in refused],
+    )
 
 
 @callback_router.post(
