@@ -322,6 +322,50 @@
         "title": "CheckedSourceLink",
         "type": "object"
       },
+      "ConvertRequest": {
+        "additionalProperties": false,
+        "description": "The guides chosen from the batch, by `fileId`, and who chose them, who is\nrecorded as each version's creator.",
+        "properties": {
+          "convertedBy": {
+            "$ref": "#/components/schemas/Person"
+          },
+          "fileIds": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Fileids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fileIds",
+          "convertedBy"
+        ],
+        "title": "ConvertRequest",
+        "type": "object"
+      },
+      "ConvertResponse": {
+        "description": "The batch, whose guides' `processing` says how far each save has got, and the\nguides that were not converted.",
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/BatchResponse"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusalResponse"
+            },
+            "title": "Refused",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch",
+          "refused"
+        ],
+        "title": "ConvertResponse",
+        "type": "object"
+      },
       "Document": {
         "description": "A document as it is answered: what it is, where it came from, when it was\nrecorded, and every version of it there has been.\n\n`createdAt` is when the document was recorded, which is when its first version\nwas: the moment it went live, since every upload does.",
         "properties": {
@@ -1687,6 +1731,38 @@
         "title": "Refusal",
         "type": "string"
       },
+      "RefusalReason": {
+        "enum": [
+          "guide_changed",
+          "expired",
+          "not_started",
+          "unexpected"
+        ],
+        "title": "RefusalReason",
+        "type": "string"
+      },
+      "RefusalResponse": {
+        "properties": {
+          "fileId": {
+            "title": "Fileid",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RefusalReason"
+          }
+        },
+        "required": [
+          "fileId",
+          "reason",
+          "message"
+        ],
+        "title": "RefusalResponse",
+        "type": "object"
+      },
       "RemoveOperation": {
         "additionalProperties": false,
         "description": "Take out what `path` names.",
@@ -2421,6 +2497,71 @@
           }
         },
         "summary": "Handle Callback",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/guide-batches/{batch_id}/convert": {
+      "post": {
+        "description": "Start converting the guides chosen, as new guides or new versions. Each goes live\nonce it is converted: follow them on the batch. One that cannot be is refused on\nits own. Converting a guide again never saves it twice.",
+        "operationId": "convert_batch_admin_guide_batches__batch_id__convert_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such batch"
+          },
+          "409": {
+            "description": "The batch is not ready"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Convert Batch",
         "tags": [
           "admin"
         ]

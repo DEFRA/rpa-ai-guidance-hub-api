@@ -56,3 +56,14 @@ async def settled(hub, batch_id: str) -> dict[str, Any]:
 
     message = f"Batch {batch_id} is still processing"
     raise AssertionError(message)
+
+
+async def converted(hub, batch: dict[str, Any], *file_ids: str) -> dict[str, Any]:
+    """The answer to converting `file_ids`, or every guide when none are given."""
+    chosen = file_ids or [guide["fileId"] for guide in batch["guides"]]
+    response = await hub.http.post(
+        f"{BATCHES}/{batch['id']}/convert",
+        json={"fileIds": list(chosen), "convertedBy": ADMIN},
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
