@@ -1,0 +1,175 @@
+"""Reading a batch's zip file."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import unicodedata
+
+import pytest
+
+from app.guide_batches import bundle, models
+from tests.fixtures import guide_bundles, word_documents
+
+CODES = models.ProblemCode
+
+
+def _opened(content: bytes) -> bundle.Bundle:
+    return bundle.opened(io.BytesIO(content))
+
+
+def _problems(content: bytes) -> list[tuple[models.ProblemCode, str | None]]:
+    file = io.BytesIO(content)
+    with pytest.raises(bundle.RefusedBundleError) as refused:
+        bundle.opened(file)
+    return [(problem.code, problem.file) for problem in refused.value.problems]
+
+
+class TestABundle:
+    def test_gives_each_guides_document(self):
+        opened = _opened(
+            guide_bundles.bundle(
+                guide_bundles.guide("One.docx"),
+                guide_bundles.guide("Two.docx"),
+                One=b"first",
+                Two=b"second",
+            )
+        )
+
+        assert [opened.read(guide) for guide in opened.guides] == [b"first", b"second"]
+
+    def test_can_be_a_folder_that_was_compressed_on_a_mac(self):
+        listing = guide_bundles.manifest(guide_bundles.guide("docs/Claims.docx"))
+        opened = _opened(
+            guide_bundles.zipped(
+                {
+                    "Guides/manifest.json": listing,
+                    "Guides/docs/Claims.docx": b"document",
+                    "Guides/docs/~$Claims.docx": b"left by Word",
+                    "__MACOSX/Guides/._manifest.json": b"left by macOS",
+                    "__MACOSX/Guides/manifest.json": b"left by macOS",
+                }
+            )
+        )
+
+        assert opened.read(opened.guides[0]) == b"document"
+
+    def test_finds_a_document_whose_accents_are_written_apart(self):
+        name = "Café.docx"
+        opened = _opened(
+            guide_bundles.zipped(
+                {
+                    "manifest.json": guide_bundles.manifest(guide_bundles.guide(name)),
+                    unicodedata.normalize("NFD", name): b"document",
+                }
+            )
+        )
+
+        assert opened.read(opened.guides[0]) == b"document"
+
+    def test_takes_a_document_with_the_hash_the_manifest_gives(self):
+        document = word_documents.minimal()
+        digest = hashlib.sha256(document).hexdigest()
+
+        opened = _opened(
+            guide_bundles.bundle(guide_bundles.guide(sha256=digest), Claims=document)
+        )
+
+        assert len(opened.guides) == 1
+
+
+class TestARefusedBundle:
+    def test_is_not_a_zip(self):
+        assert _problems(b"not a zip") == [(CODES.INVALID_ZIP, None)]
+
+    def test_has_no_manifest(self):
+        content = guide_bundles.zipped({"Claims.docx": b"document"})
+
+        assert _problems(content) == [(CODES.INVALID_MANIFEST, None)]
+
+    def test_has_two_manifests(self):
+        listing = guide_bundles.manifest(guide_bundles.guide())
+        content = guide_bundles.zipped(
+            {"manifest.json": listing, "old/manifest.json": listing}
+        )
+
+        assert _problems(content) == [(CODES.INVALID_MANIFEST, None)]
+
+    def test_says_everything_wrong_with_the_guides_at_once(self):
+        content = guide_bundles.zipped(
+            {
+                "manifest.json": guide_bundles.manifest(
+                    guide_bundles.guide("Missing.docx"),
+                    guide_bundles.guide("Claims.docx", sha256="0" * 64),
+                    guide_bundles.guide("Claims.docx"),
+                    guide_bundles.guide("Details.docx", owner=""),
+                ),
+                "Claims.docx": b"document",
+                "Details.docx": b"document",
+            }
+        )
+
+        assert _problems(content) == [
+            (CODES.INVALID_DETAILS, "Details.docx"),
+            (CODES.FILE_MISSING, "Missing.docx"),
+            (CODES.INVALID_DETAILS, "Claims.docx"),
+            (CODES.DUPLICATE_GUIDE, "Claims.docx"),
+        ]
+
+    def test_has_a_document_the_manifest_does_not_list(self):
+        content = guide_bundles.zipped(
+            {
+                "manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+                "Claims.docx": b"document",
+                "Forgotten.docx": b"document",
+                "notes.txt": b"not a guide",
+            }
+        )
+
+        assert _problems(content) == [(CODES.FILE_NOT_LISTED, "Forgotten.docx")]
+
+    def test_names_a_document_outside_itself(self):
+        content = guide_bundles.zipped(
+            {
+                "Guides/manifest.json": guide_bundles.manifest(
+                    guide_bundles.guide("../Claims.docx")
+                ),
+                "Claims.docx": b"document",
+            }
+        )
+
+        assert _problems(content) == [(CODES.FILE_MISSING, "../Claims.docx")]
+
+    def test_has_a_damaged_document(self):
+        document = b"a document to damage" * 10
+        content = guide_bundles.zipped(
+            {"manifest.json": guide_bundles.manifest(guide_bundles.guide())}
+        )
+        buffer = io.BytesIO(content)
+        with bundle.zipfile.ZipFile(buffer, "a") as archive:
+            archive.writestr("Claims.docx", document)
+        damaged = buffer.getvalue().replace(document, document.swapcase())
+
+        assert _problems(damaged) == [(CODES.FILE_UNREADABLE, "Claims.docx")]
+
+    @pytest.mark.parametrize(
+        ("limit", "value"),
+        [
+            ("MAX_FILES", 1),
+            ("MAX_FILE_BYTES", 10),
+            ("MAX_UNPACKED_BYTES", 10),
+        ],
+    )
+    def test_is_too_large(self, mocker, limit, value):
+        mocker.patch.object(bundle, limit, value)
+
+        assert _problems(guide_bundles.bundle(guide_bundles.guide())) == [
+            (CODES.INVALID_ZIP, None)
+        ]
+
+    def test_has_too_large_a_manifest(self, mocker):
+        mocker.patch.object(bundle, "MAX_MANIFEST_BYTES", 10)
+
+        assert _problems(guide_bundles.bundle(guide_bundles.guide())) == [
+            (CODES.INVALID_MANIFEST, None)
+        ]
