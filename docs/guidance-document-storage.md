@@ -13,12 +13,15 @@ Two buckets, and they are different kinds of thing:
 
 | Bucket (config field)                          | Owner        | Access       |
 | ----------------------------------------------- | ------------ | ------------ |
-| `SOURCE_DOCS_S3_BUCKET` (`source_docs_s3_bucket`) | this service | read-only    |
+| `SOURCE_DOCS_S3_BUCKET` (`source_docs_s3_bucket`) | this service | read; write for bulk uploads only |
 | `MANAGED_DOCS_S3_BUCKET` (`managed_docs_s3_bucket`) | this service | read + write |
 
 The source bucket holds the .docx a designer uploaded, in cdp-uploader's own
-key layout (`<upload id>/<file id>`, both uuids) - this service only ever reads
-from it, and refuses to read anywhere else (`service._refuse_anything_but_an_upload`).
+key layout (`<upload id>/<file id>`, both uuids), and this service refuses to convert
+from anywhere else (`service._refuse_anything_but_an_upload`). It only writes there
+when guides are uploaded in bulk: cdp-uploader delivers the zip file under
+`guide-batches/<batch id>/`, and each document in it is stored in the same layout as
+one uploaded on its own, under ids made here (`app/guide_batches/`).
 The managed-docs bucket is this service's own, and is what the rest of this
 document describes. Locally, both are created by
 `compose/floci/start.d/10-setup-resources.sh` as `rpa-ai-guidance-hub-source-docs`

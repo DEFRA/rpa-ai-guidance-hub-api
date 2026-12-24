@@ -69,7 +69,10 @@ class Source(pydantic.BaseModel):
 
     upload_id: ids.UploadId = pydantic.Field(alias="uploadId")
     file_id: ids.FileId = pydantic.Field(
-        alias="fileId", description="The file's id, as cdp-uploader's status reports it"
+        alias="fileId",
+        description=(
+            "The file's id: cdp-uploader's, or the batch's for a guide from a batch"
+        ),
     )
     filename: str | None = None
 

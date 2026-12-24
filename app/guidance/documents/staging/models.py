@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -47,7 +48,8 @@ class ProcessingErrorCode(StrEnum):
 
 @dataclass(frozen=True)
 class UploadedDocument:
-    """A file cdp-uploader has scanned and delivered: what it is called, and where."""
+    """A file in the source documents bucket, delivered by cdp-uploader or unpacked from
+    a batch's zip file: what it is called, and where."""
 
     file_id: ids.FileId
     s3_key: str
@@ -181,6 +183,8 @@ class StagedDocument:
     version_id: ids.VersionId | None = None
     # When the document made from this file was committed (see store.promote).
     promoted_at: datetime | None = None
+    # The batch it was uploaded in, if it was not uploaded on its own.
+    batch_id: uuid.UUID | None = None
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -196,6 +200,7 @@ class StagedDocument:
             "document_id": self.document_id,
             "version_id": self.version_id,
             "promoted_at": self.promoted_at,
+            "batch_id": self.batch_id,
         }
 
     @classmethod
@@ -241,4 +246,5 @@ class StagedDocument:
             document_id=document.get("document_id", None),
             version_id=document.get("version_id", None),
             promoted_at=promoted_at,
+            batch_id=document.get("batch_id", None),
         )

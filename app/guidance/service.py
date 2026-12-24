@@ -47,10 +47,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# What cdp-uploader names an object it has delivered: the upload it belonged to and
-# the file within it, both uuids. Matched before anything is read, because a key is
-# supplied by a caller and a store reads whatever key it is given.
-_UPLOADER_KEY = re.compile(
+# What an uploaded document's object is named, by cdp-uploader or by a batch's import:
+# the upload it belonged to and the file within it, both uuids. Matched before anything
+# is read, because a key is supplied by a caller and a store reads whatever key it is
+# given.
+_UPLOAD_KEY = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -176,7 +177,7 @@ def convert(
 
 
 def _refuse_anything_but_an_upload(source_url: str, expected: str) -> None:
-    """Refuse a source location that is not one cdp-uploader wrote.
+    """Refuse a source location that is not an uploaded document's.
 
     The URL comes from a caller and the store reads whatever it is given, so without
     this the endpoint reads any object the service's credentials can reach. All three
@@ -196,8 +197,8 @@ def _refuse_anything_but_an_upload(source_url: str, expected: str) -> None:
         )
         raise SourceRefusedError(message)
 
-    if not _UPLOADER_KEY.match(parsed.path.lstrip("/")):
-        message = f"{parsed.path!r} is not the shape of a key cdp-uploader writes"
+    if not _UPLOAD_KEY.match(parsed.path.lstrip("/")):
+        message = f"{parsed.path!r} is not the shape of an uploaded document's key"
         raise SourceRefusedError(message)
 
 
@@ -517,9 +518,9 @@ class SavingService:
         if staged is None:
             raise errors.NotStagedError(not_staged)
 
-        # cdp-uploader keys a delivered file by the upload it belongs to, so a file id
-        # paired with another upload's id is a mistake, and would record this file
-        # against the wrong upload.
+        # An uploaded file is keyed by the upload it belongs to, so a file id paired
+        # with another upload's id is a mistake, and would record this file against the
+        # wrong upload.
         if not staged.path.startswith(f"{source.upload_id}/"):
             message = f"File {source.file_id} is not part of upload {source.upload_id}"
             raise errors.NotInUploadError(message)

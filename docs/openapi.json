@@ -1826,7 +1826,7 @@
         "description": "Which upload the document is, as the front end knows it.\n\nOnly names it: where the file is, and whether it parsed, are read from its\nstaging record, so the caller never says where to read from.",
         "properties": {
           "fileId": {
-            "description": "The file's id, as cdp-uploader's status reports it",
+            "description": "The file's id: cdp-uploader's, or the batch's for a guide from a batch",
             "title": "Fileid",
             "type": "string"
           },
@@ -2369,6 +2369,58 @@
           }
         ],
         "summary": "Read Batch",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/guide-batches/{batch_id}/callback": {
+      "post": {
+        "description": "Take the batch's zip file from cdp-uploader, and import it in the background.",
+        "operationId": "handle_callback_admin_guide_batches__batch_id__callback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCallbackPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handle Callback",
         "tags": [
           "admin"
         ]

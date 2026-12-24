@@ -355,15 +355,57 @@ HTTP JSON  <-  schemas.py   Pydantic: from_model() and conversions to models
 
 ### Admin operations
 
-`app/admin/` holds what the hub's admins run on the search index; the UI enforces
-`Hub.Admin` and vouches for the user, so the API only checks the caller is the UI.
-There is one:
+`app/admin/` holds what the hub's admins run on the search index, and
+`app/guide_batches/` how they upload guides in bulk. The UI enforces `Hub.Admin` and
+vouches for the user, so the API only checks the caller is the UI.
 
 - **Rebuild** (`POST /admin/search-index/rebuild`) sends every document's newest
   version to the search service, as a save does, and deletes nothing first. It answers
   201 at once and runs as a background task (`app/admin/tasks.py`) that the lifespan
   cancels at shutdown; a rebuild cut short is asked for again. The WARNING log line
   it ends with, which carries `requestedBy`, is the only record of how it went.
+
+- **Upload guides in bulk** (`/admin/guide-batches`) takes a zip file of Word documents
+  and a `manifest.json` of their details:
+
+  1. The UI creates a batch (`POST /admin/guide-batches`), then asks cdp-uploader for an
+     upload with the `s3Path` the batch is answered with, the source documents bucket, and
+     `callback` `<API>/admin/guide-batches/<batch id>/callback`.
+  2. The callback starts the import in the background. It checks the whole manifest and
+     every document in the zip, matches each guide with the hub's, then stages and
+     checks each document as an upload of its own. The API needs to write to the source
+     documents bucket for this.
+  3. The batch is then `ready`, or `failed` with every problem found
+     (`GET /admin/guide-batches/<batch id>`). An import cut short by a restart reads as
+     failed after 10 minutes: upload the zip again.
+
+  A guide is a new version of the guide whose id the manifest gives (`guideId`), else of
+  the guide with its SharePoint link, else a new guide. `defaults` gives the details that
+  guides share:
+
+  ```json
+  {
+    "defaults": {
+      "schemes": ["Countryside Stewardship"],
+      "owner": "owner@example.com",
+      "goal": "Process a claim",
+      "requirements": "Know the scheme",
+      "systems": ["CRM"],
+      "audience": ["Processor"]
+    },
+    "guides": [
+      {
+        "file": "Claims.docx",
+        "versionNumber": "1.0",
+        "sourceLink": "https://example.sharepoint.com/teams/Team/Claims.docx"
+      }
+    ]
+  }
+  ```
+
+  Every detail is required but `guideTitle` (else the document's own title), `guideId`
+  and `sha256` (checked when given). Schemes, systems and audience are the reference
+  data's labels, or `Not scheme-specific`.
 
 ### Ids
 
@@ -375,7 +417,9 @@ mypy refuses one where another belongs:
   uuids; they become text only as an S3 prefix or on the wire, where the OpenAPI
   document says `format: uuid`. A path id that isn't a uuid is refused with 422.
 - **Other services'**, cdp-uploader's `UploadId` and `FileId`, are `str`: taken as
-  given, not claimed to be uuids. So is the signed-in user's id.
+  given, not claimed to be uuids. So is the signed-in user's id. For a guide unpacked
+  from a batch's zip file we mint both, as version 4 uuids in text, and the batch keeps
+  cdp-uploader's id for the zip file as `cdpFileId`.
 
 ### Guarding routes
 
@@ -414,10 +458,11 @@ async def thing() -> None: ...  # one route
 The API can require callers to present a CDP web-identity token. It is **off by default**
 (`USE_AUTH=false`) so local development needs nothing; turn it on with `USE_AUTH=true` plus
 `CDP_JWT_ISSUER` and `CDP_JWT_JWKS_URI` (CDP supplies both in a deployed environment; set them in `.env` locally). When on, every route except `/health`, the generated
-docs (`/docs`, `/redoc`, `/openapi.json`) and `POST /guides/staging/callback` needs one. The
-callback is the one route cdp-uploader calls, and it sends no token. It lives on its own router
-(`staging.router.callback_router`) mounted outside the authenticated routes, so nothing else
-gains access; `tests/auth/test_jwks_integration.py` lists it in `PUBLIC_OPERATIONS`, and
+docs (`/docs`, `/redoc`, `/openapi.json`), `POST /guides/staging/callback` and
+`POST /admin/guide-batches/{id}/callback` needs one. Those callbacks are the routes cdp-uploader
+calls, and it sends no token. Each lives on a router of its own (`callback_router`) mounted outside
+the authenticated routes, so nothing else gains access;
+`tests/auth/test_jwks_integration.py` lists them in `PUBLIC_OPERATIONS`, and
 fails if any other route is left open.
 
 **What a caller sends:** `Authorization: Bearer <jwt>`.
@@ -483,6 +528,7 @@ than given up as refused.
 | `GET: /guides/staging/{file_id}` | Conversion outcome of a staged file, and how far its save has got (404 if unknown) |
 | `POST: /admin/search-index/rebuild` | Starts sending every guide's newest version to the search service (201 at once; the log says how it went); body `{"requestedBy": ...}` |
 | `POST: /admin/guide-batches` | Creates a batch of guides that awaits its zip file (201); body `{"createdBy": {"id": ..., "displayName": ...}}` |
+| `POST: /admin/guide-batches/{id}/callback` | cdp-uploader callback for a batch's zip file (202; imported in the background) |
 | `GET: /admin/guide-batches/{id}` | How far a batch has got: its guides, and what stops it (404 if unknown or expired) |
 
 All routes except `/health`, `/health/sqs-worker/status` and the generated docs require a token when `USE_AUTH=true`, see

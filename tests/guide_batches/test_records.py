@@ -62,6 +62,7 @@ class TestABatchAsStored:
             created_at=now,
             updated_at=now,
             expires_at=now,
+            cdp_file_id="zip-1",
             guides=(
                 models.BatchGuide(
                     file="Claims.docx",
