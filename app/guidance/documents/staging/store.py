@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import pymongo.asynchronous.database
 import pymongo.errors
@@ -12,6 +12,9 @@ from app.guidance.documents.staging import models as staging_models
 from app.guidance.parsing import errors
 from app.guidance.parsing import models as parsing_models
 from app.guidance.parsing import problems as parse_problems
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 COLLECTION_NAME = "document_staging"
 
@@ -45,6 +48,10 @@ class StagingStore(Protocol):
     async def get(
         self, file_id: ids.FileId
     ) -> staging_models.StagedDocument | None: ...
+
+    async def get_many(
+        self, file_ids: Sequence[ids.FileId]
+    ) -> dict[ids.FileId, staging_models.StagedDocument]: ...
 
     async def reserve_ids(
         self, file_id: ids.FileId, document_id: ids.DocumentId | None = None
@@ -172,6 +179,20 @@ class MongoStagingStore:
             return None
 
         return staging_models.StagedDocument.from_document(document)
+
+    @mongo_timeouts.mongo(mongo_timeouts.STANDARD)
+    async def get_many(
+        self, file_ids: Sequence[ids.FileId]
+    ) -> dict[ids.FileId, staging_models.StagedDocument]:
+        """The staged documents of those of `file_ids` that have one."""
+        if not file_ids:
+            return {}
+
+        cursor = self._collection.find({"_id": {"$in": list(file_ids)}})
+        return {
+            document["_id"]: staging_models.StagedDocument.from_document(document)
+            async for document in cursor
+        }
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
     async def reserve_ids(

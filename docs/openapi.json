@@ -26,6 +26,161 @@
         "title": "AddOperation",
         "type": "object"
       },
+      "BatchGuideResponse": {
+        "description": "One guide of the batch, named by its `fileId`. `processing` is its file's, as\n`GET /guides/staging/{file_id}` answers it: null until the file is staged, and once\nits staging record has expired.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/GuideAction"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "fileId": {
+            "title": "Fileid",
+            "type": "string"
+          },
+          "guideId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The guide it was saved as, once it is converted",
+            "title": "Guideid"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "processing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplacedVersionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceLink": {
+            "title": "Sourcelink",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The manifest's, else the one read from the document",
+            "title": "Title"
+          },
+          "versionNumber": {
+            "title": "Versionnumber",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "file",
+          "title",
+          "versionNumber",
+          "sourceLink",
+          "metadata",
+          "action",
+          "replaces",
+          "processing",
+          "guideId"
+        ],
+        "title": "BatchGuideResponse",
+        "type": "object"
+      },
+      "BatchResponse": {
+        "description": "A batch: `ready` when every guide can be converted, `failed` when `problems` stop\nit, and then none can.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/Person"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "guides": {
+            "items": {
+              "$ref": "#/components/schemas/BatchGuideResponse"
+            },
+            "title": "Guides",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/app__guide_batches__schemas__ProblemResponse"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "s3Path": {
+            "description": "The `s3Path` to give cdp-uploader for the batch's zip file",
+            "title": "S3Path",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BatchStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "s3Path",
+          "createdBy",
+          "createdAt",
+          "expiresAt",
+          "guides",
+          "problems"
+        ],
+        "title": "BatchResponse",
+        "type": "object"
+      },
+      "BatchStatus": {
+        "enum": [
+          "awaiting_upload",
+          "processing",
+          "ready",
+          "failed"
+        ],
+        "title": "BatchStatus",
+        "type": "string"
+      },
       "Because": {
         "description": "Why a link goes to a guide in the hub.",
         "enum": [
@@ -288,6 +443,15 @@
         ],
         "title": "DocumentSummary",
         "type": "object"
+      },
+      "GuideAction": {
+        "enum": [
+          "new",
+          "update",
+          "already_held"
+        ],
+        "title": "GuideAction",
+        "type": "string"
       },
       "GuideLinks": {
         "description": "A guide's links to documents and folders, in order, and the version they are\nof: a reader pairs them only with that version, as a save records a version's links\nafter the version itself. None when there are none.",
@@ -646,6 +810,20 @@
           "from"
         ],
         "title": "MoveOperation",
+        "type": "object"
+      },
+      "NewBatch": {
+        "additionalProperties": false,
+        "description": "Who is uploading the batch: the hub user the UI vouches for.",
+        "properties": {
+          "createdBy": {
+            "$ref": "#/components/schemas/Person"
+          }
+        },
+        "required": [
+          "createdBy"
+        ],
+        "title": "NewBatch",
         "type": "object"
       },
       "NewChoice": {
@@ -1226,52 +1404,6 @@
         "title": "Preferences",
         "type": "object"
       },
-      "ProblemCode": {
-        "enum": [
-          "unsupported_picture"
-        ],
-        "title": "ProblemCode",
-        "type": "string"
-      },
-      "ProblemResponse": {
-        "properties": {
-          "code": {
-            "$ref": "#/components/schemas/ProblemCode"
-          },
-          "details": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Details",
-            "type": "object"
-          },
-          "locations": {
-            "items": {
-              "$ref": "#/components/schemas/LocationResponse"
-            },
-            "title": "Locations",
-            "type": "array"
-          },
-          "severity": {
-            "$ref": "#/components/schemas/Severity"
-          }
-        },
-        "required": [
-          "code",
-          "severity",
-          "locations",
-          "details"
-        ],
-        "title": "ProblemResponse",
-        "type": "object"
-      },
       "ProcessingErrorCode": {
         "enum": [
           "not_a_zip",
@@ -1302,7 +1434,7 @@
           },
           "problems": {
             "items": {
-              "$ref": "#/components/schemas/ProblemResponse"
+              "$ref": "#/components/schemas/app__guidance__documents__staging__schemas__ProblemResponse"
             },
             "title": "Problems",
             "type": "array"
@@ -1574,6 +1706,51 @@
           "op"
         ],
         "title": "RemoveOperation",
+        "type": "object"
+      },
+      "ReplacedVersionResponse": {
+        "description": "The guide the document is a new version of, as it was when they were matched.",
+        "properties": {
+          "guideId": {
+            "format": "uuid",
+            "title": "Guideid",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "versionId": {
+            "format": "uuid",
+            "title": "Versionid",
+            "type": "string"
+          },
+          "versionNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionnumber"
+          }
+        },
+        "required": [
+          "guideId",
+          "versionId",
+          "title",
+          "versionNumber"
+        ],
+        "title": "ReplacedVersionResponse",
         "type": "object"
       },
       "SectionMatches": {
@@ -1980,6 +2157,112 @@
         ],
         "title": "Version",
         "type": "object"
+      },
+      "app__guidance__documents__staging__schemas__ProblemResponse": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/app__guidance__parsing__problems__ProblemCode"
+          },
+          "details": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Details",
+            "type": "object"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/LocationResponse"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "locations",
+          "details"
+        ],
+        "title": "ProblemResponse",
+        "type": "object"
+      },
+      "app__guidance__parsing__problems__ProblemCode": {
+        "enum": [
+          "unsupported_picture"
+        ],
+        "title": "ProblemCode",
+        "type": "string"
+      },
+      "app__guide_batches__models__ProblemCode": {
+        "enum": [
+          "upload_refused",
+          "invalid_zip",
+          "invalid_manifest",
+          "invalid_details",
+          "file_missing",
+          "file_unreadable",
+          "file_not_listed",
+          "duplicate_guide",
+          "unknown_guide",
+          "unsupported_document",
+          "unexpected"
+        ],
+        "title": "ProblemCode",
+        "type": "string"
+      },
+      "app__guide_batches__schemas__ProblemResponse": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/app__guide_batches__models__ProblemCode"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The manifest's detail it is about, if one",
+            "title": "Field"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file it is about, if one",
+            "title": "File"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "file",
+          "field"
+        ],
+        "title": "ProblemResponse",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1995,6 +2278,102 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/guide-batches": {
+      "post": {
+        "description": "Create a batch that awaits its zip file.",
+        "operationId": "create_batch_admin_guide_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Batch",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/guide-batches/{batch_id}": {
+      "get": {
+        "description": "How far the batch has got: its guides, and what stops it.",
+        "operationId": "read_batch_admin_guide_batches__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Batch",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/search-index/rebuild": {
       "post": {
         "description": "Give the search service every guide's latest version again, as a save does. It\ndeletes nothing first, and answers at once: the log says how it went.",
