@@ -2,7 +2,8 @@
 
 Pydantic, because these are validated on the way in, written into the OpenAPI document,
 and spelt in camelCase on the wire. The service itself works with `models`; these
-convert to and from them, and know nothing of how anything is stored.
+convert to and from them, and know nothing of how anything is stored. The job that a
+save puts on the queue is here too, as it carries the request.
 """
 
 from __future__ import annotations
@@ -156,6 +157,22 @@ class NewVersion(NewDocument):
         description="The guide's latest version when the maintainer chose to "
         "replace it",
     )
+
+
+class ConversionJob(pydantic.BaseModel):
+    """One upload to convert and save: everything the work needs, so nothing has to be
+    asked of the request that started it, which has been answered by the time it runs."""
+
+    file_id: ids.FileId
+    source_url: str
+    document_id: ids.DocumentId
+    version_id: ids.VersionId
+    request: NewDocument
+    # The version this one replaces: None for a guide's first.
+    follows: ids.VersionId | None = None
+    # The request's trace id, so that the work, and what it asks of search, is traced
+    # with it. None for a request that had none.
+    trace_id: str | None = None
 
 
 class Version(pydantic.BaseModel):

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.background import consumer
-    from app.guidance import conversion
+    from app.guidance import schemas
 
 
 class InMemorySubmitter:
@@ -19,7 +19,7 @@ class InMemorySubmitter:
         self.left: list[Exception] = []
         self.refusal: Exception | None = None
 
-    async def submit(self, job: conversion.ConversionJob) -> None:
+    async def submit(self, job: schemas.ConversionJob) -> None:
         if self.refusal is not None:
             raise self.refusal
         body = job.model_dump_json(by_alias=True)

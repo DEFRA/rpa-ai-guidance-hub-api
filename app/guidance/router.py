@@ -10,16 +10,15 @@ versions (see `records`).
 
 from __future__ import annotations
 
-from logging import getLogger
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import fastapi
 from fastapi.concurrency import run_in_threadpool
 
-from app import config
-from app.common import mongo, s3, tracing
+from app.common import mongo, s3
 from app.guidance import (
     conversion,
+    errors,
     guide_links,
     ids,
     linked_guides,
@@ -29,17 +28,17 @@ from app.guidance import (
     service,
 )
 from app.guidance.documents import store
-from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import schemas as staging_schemas
 from app.guidance.documents.staging import store as staging_store
 from app.guidance.parsing import images
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     import pymongo.asynchronous.database
 
 router = fastapi.APIRouter(prefix="/guides", tags=["guides"])
-logger = getLogger(__name__)
 
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
@@ -85,6 +84,64 @@ Submitter = Annotated[
 ]
 
 
+def get_saving_service(
+    database: Database, staging: Staging, submitter: Submitter
+) -> service.SavingService:
+    return service.SavingService(database, staging, submitter)
+
+
+Saving = Annotated[service.SavingService, fastapi.Depends(get_saving_service)]
+
+_REFUSED: dict[type[errors.SaveRefusedError], int] = {
+    errors.NoSuchGuideError: fastapi.status.HTTP_404_NOT_FOUND,
+    errors.NotStagedError: fastapi.status.HTTP_404_NOT_FOUND,
+    errors.NotInUploadError: fastapi.status.HTTP_400_BAD_REQUEST,
+    errors.NotParsedError: fastapi.status.HTTP_409_CONFLICT,
+    errors.ReservedElsewhereError: fastapi.status.HTTP_409_CONFLICT,
+    errors.ReplacedVersionError: fastapi.status.HTTP_409_CONFLICT,
+    errors.NotStartedError: fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
+}
+
+
+def _refusal(refused: errors.SaveRefusedError) -> fastapi.HTTPException:
+    status_code = _REFUSED[type(refused)]
+
+    if not isinstance(refused, errors.ReplacedVersionError):
+        return fastapi.HTTPException(status_code=status_code, detail=str(refused))
+
+    latest = refused.latest_version_id
+
+    return fastapi.HTTPException(
+        status_code=status_code,
+        detail={
+            "message": str(refused),
+            "latestVersionId": None if latest is None else str(latest),
+        },
+    )
+
+
+async def _started(
+    start: Awaitable[service.Saving | service.Saved],
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    response: fastapi.Response,
+) -> staging_schemas.StagedDocumentResponse | schemas.Document:
+    """Answer the file's staging record, which `Location` names too, or the document if
+    the upload was saved already."""
+    try:
+        outcome = await start
+    except errors.SaveRefusedError as refused:
+        raise _refusal(refused) from refused
+
+    if isinstance(outcome, service.Saved):
+        response.status_code = fastapi.status.HTTP_200_OK
+
+        return await _answered(database, outcome.document_id)
+
+    response.headers["Location"] = f"/guides/staging/{outcome.staged.file_id}"
+
+    return staging_schemas.StagedDocumentResponse.from_staged_document(outcome.staged)
+
+
 @router.post(
     "",
     status_code=fastapi.status.HTTP_202_ACCEPTED,
@@ -106,8 +163,7 @@ async def create_document(
     new: schemas.NewDocument,
     database: Database,
     response: fastapi.Response,
-    staging: Staging,
-    submitter: Submitter,
+    saving_service: Saving,
 ) -> staging_schemas.StagedDocumentResponse | schemas.Document:
     """Start converting an upload into a document, and answer where to follow it.
 
@@ -129,28 +185,7 @@ async def create_document(
     for a new version of a guide there is already is a conflict: saving it as a new
     guide would make a live version of that one.
     """
-    already = await records.find_by_upload(database, new.source.upload_id)
-    if already is not None:
-        if await _finished(staging, already.file_id):
-            response.status_code = fastapi.status.HTTP_200_OK
-            return await _answered(database, already.id)
-        # Its save is finished under the ids the file it was made from reserved,
-        # whichever file of the upload this request names.
-        source = new.source.model_copy(update={"file_id": already.file_id})
-        new = new.model_copy(update={"source": source})
-
-    staged, document_id, version_id = await _reserved(staging, new.source)
-    upload_id = new.source.upload_id
-    if already is None and await _of_another_upload(database, document_id, upload_id):
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail=f"File {new.source.file_id} is being made into a version of "
-            f"{document_id}",
-        )
-
-    return await _saving(
-        staging, submitter, response, staged, _job(new, staged, document_id, version_id)
-    )
+    return await _started(saving_service.save_guide(new), database, response)
 
 
 @router.post(
@@ -174,13 +209,12 @@ async def create_document(
         },
     },
 )
-async def create_version(  # noqa: PLR0913 - the request and what serves it
+async def create_version(
     document_id: ids.DocumentId,
     new: schemas.NewVersion,
     database: Database,
     response: fastapi.Response,
-    staging: Staging,
-    submitter: Submitter,
+    saving_service: Saving,
 ) -> staging_schemas.StagedDocumentResponse | schemas.Document:
     """Start converting an upload into a new version of a document, and answer where
     to follow it, as `POST /guides` does. The version is the document's newest once it
@@ -197,37 +231,9 @@ async def create_version(  # noqa: PLR0913 - the request and what serves it
     A new version that replaces a version that is not the latest any more is a
     conflict: another version was saved after the maintainer chose this one.
     """
-    if await records.find(database, document_id) is None:
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_404_NOT_FOUND,
-            detail=f"No guide {document_id}",
-        )
-
-    saved_from = await records.file_saved_as_version(
-        database, document_id, new.source.upload_id
+    return await _started(
+        saving_service.save_version(document_id, new), database, response
     )
-    if saved_from is None:
-        await _replacing_the_latest(
-            database, document_id, new.replaces_version_id, new.source.upload_id
-        )
-    elif await _finished(staging, saved_from):
-        response.status_code = fastapi.status.HTTP_200_OK
-        return await _answered(database, document_id)
-    else:
-        # Its save is finished under the ids the file it was saved from reserved,
-        # whichever file of the upload this request names.
-        source = new.source.model_copy(update={"file_id": saved_from})
-        new = new.model_copy(update={"source": source})
-
-    staged, reserved_for, version_id = await _reserved(staging, new.source, document_id)
-    if reserved_for != document_id:
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail=f"File {new.source.file_id} is being made into {reserved_for}",
-        )
-
-    job = _job(new, staged, document_id, version_id, new.replaces_version_id)
-    return await _saving(staging, submitter, response, staged, job)
 
 
 @router.post("/source-link-checks")
@@ -448,146 +454,3 @@ async def read_asset(
             "X-Content-Type-Options": "nosniff",
         },
     )
-
-
-async def _replacing_the_latest(
-    database: pymongo.asynchronous.database.AsyncDatabase,
-    document_id: ids.DocumentId,
-    replaced: ids.VersionId,
-    upload_id: ids.UploadId,
-) -> None:
-    """Raise a conflict naming the guide's latest version, unless it is `replaced`,
-    or made from `upload_id`: this upload's own, committed since it was looked for."""
-    latest = await records.latest_version(database, document_id)
-    if latest is None or (latest.id != replaced and latest.upload_id != upload_id):
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail={
-                "message": f"Version {replaced} is not the latest version of guide "
-                f"{document_id}",
-                "latestVersionId": None if latest is None else str(latest.id),
-            },
-        )
-
-
-async def _finished(staging: staging_store.StagingStore, file_id: ids.FileId) -> bool:
-    """Whether the upload's save was marked complete, or its staging record has
-    expired, so that no save can be followed or started again."""
-    staged = await staging.get(file_id)
-    return staged is None or staged.promoted_at is not None
-
-
-async def _reserved(
-    staging: staging_store.StagingStore,
-    source: schemas.Source,
-    document_id: ids.DocumentId | None = None,
-) -> tuple[staging_models.StagedDocument, ids.DocumentId, ids.VersionId]:
-    """The upload's staging record, and the document and version ids reserved on it:
-    `document_id`, for a new version of it, unless others were reserved before.
-
-    Answers the caller's mistakes as their status codes: a file that was never
-    staged (or whose record has expired), a file that is not part of the upload
-    named with it, and a file whose parse has not completed.
-    """
-    staged = await staging.get(source.file_id)
-    if staged is None:
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_404_NOT_FOUND,
-            detail=f"No staged file {source.file_id}: never delivered, or expired",
-        )
-
-    # cdp-uploader keys a delivered file by the upload it belongs to, so a file id
-    # paired with another upload's id is a mistake, and would record this file
-    # against the wrong upload.
-    if not staged.path.startswith(f"{source.upload_id}/"):
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_400_BAD_REQUEST,
-            detail=f"File {source.file_id} is not part of upload {source.upload_id}",
-        )
-
-    if not staged.processing.is_parsed:
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_409_CONFLICT,
-            detail=f"File {source.file_id} is {staged.processing.status}, not parsed",
-        )
-
-    reserved = await staging.reserve_ids(source.file_id, document_id)
-    if reserved is None or reserved.document_id is None or reserved.version_id is None:
-        # Expired between reading it and reserving on it.
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_404_NOT_FOUND,
-            detail=f"No staged file {source.file_id}: never delivered, or expired",
-        )
-
-    return reserved, reserved.document_id, reserved.version_id
-
-
-def _job(
-    new: schemas.NewDocument,
-    staged: staging_models.StagedDocument,
-    document_id: ids.DocumentId,
-    version_id: ids.VersionId,
-    follows: ids.VersionId | None = None,
-) -> conversion.ConversionJob:
-    """The job that saves the staged upload as that version of that document, which
-    replaces `follows`."""
-    return conversion.ConversionJob(
-        file_id=staged.file_id,
-        source_url=f"s3://{config.get_config().source_docs_s3_bucket}/{staged.path}",
-        document_id=document_id,
-        version_id=version_id,
-        request=new,
-        follows=follows,
-        trace_id=tracing.ctx_trace_id.get(None),
-    )
-
-
-async def _of_another_upload(
-    database: pymongo.asynchronous.database.AsyncDatabase,
-    document_id: ids.DocumentId,
-    upload_id: ids.UploadId,
-) -> bool:
-    """Whether `document_id` is a guide there already, made from another upload,
-    so the file's ids are reserved for a new version of it. A guide made from
-    `upload_id` is this upload's own, committed since it was looked for."""
-    found = await records.find(database, document_id)
-    return found is not None and found.upload_id != upload_id
-
-
-async def _saving(
-    staging: staging_store.StagingStore,
-    submitter: conversion.ConversionSubmitter,
-    response: fastapi.Response,
-    staged: staging_models.StagedDocument,
-    job: conversion.ConversionJob,
-) -> staging_schemas.StagedDocumentResponse:
-    """Send the job, unless its save is under way or done, and answer the file's
-    staging record, which `Location` names too."""
-    if await staging.start_saving(staged.file_id):
-        await _sent(submitter, staging, job)
-
-    response.headers["Location"] = f"/guides/staging/{staged.file_id}"
-    saving = await staging.get(staged.file_id)
-    return staging_schemas.StagedDocumentResponse.from_staged_document(saving or staged)
-
-
-async def _sent(
-    submitter: conversion.ConversionSubmitter,
-    staging: staging_store.StagingStore,
-    job: conversion.ConversionJob,
-) -> None:
-    """Send the job, or record that it could not be sent and answer 503."""
-    try:
-        await submitter.submit(job)
-    except Exception as unsent:
-        logger.exception("Could not send the conversion of file %s", job.file_id)
-        await staging.fail_saving(
-            job.file_id,
-            "The conversion could not be started",
-            staging_models.ProcessingErrorCode.NOT_STARTED,
-        )
-
-        raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The conversion could not be started; try again",
-        ) from unsent

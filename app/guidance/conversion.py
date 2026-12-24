@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import anyio.from_thread
 import fastapi.concurrency
-import pydantic
 
 from app.common import metrics, tracing
 from app.guidance import (
@@ -164,26 +163,10 @@ class SearchIndex(Protocol):
     ) -> None: ...
 
 
-class ConversionJob(pydantic.BaseModel):
-    """One upload to convert and save: everything the work needs, so nothing has to be
-    asked of the request that started it, which has been answered by the time it runs."""
-
-    file_id: ids.FileId
-    source_url: str
-    document_id: ids.DocumentId
-    version_id: ids.VersionId
-    request: schemas.NewDocument
-    # The version this one replaces: None for a guide's first.
-    follows: ids.VersionId | None = None
-    # The request's trace id, so that the work, and what it asks of search, is traced
-    # with it. None for a request that had none.
-    trace_id: str | None = None
-
-
 class ConversionSubmitter(Protocol):
     """Takes a job to be run, and returns before it has run."""
 
-    async def submit(self, job: ConversionJob) -> None: ...
+    async def submit(self, job: schemas.ConversionJob) -> None: ...
 
 
 class QueueSubmitter:
@@ -192,7 +175,7 @@ class QueueSubmitter:
     def __init__(self, queue: sqs.SqsQueue) -> None:
         self._queue = queue
 
-    async def submit(self, job: ConversionJob) -> None:
+    async def submit(self, job: schemas.ConversionJob) -> None:
         await self._queue.send(job.model_dump_json(by_alias=True))
 
 
@@ -217,7 +200,7 @@ class ConversionHandler:
         self._s3 = s3_client
 
     async def __call__(self, body: str, *, last_delivery: bool) -> None:
-        job = ConversionJob.model_validate_json(body)
+        job = schemas.ConversionJob.model_validate_json(body)
         # Reset after, as the consumer's loop works other jobs in this context.
         traced = tracing.ctx_trace_id.set(job.trace_id or "")
         try:
@@ -225,7 +208,7 @@ class ConversionHandler:
         finally:
             tracing.ctx_trace_id.reset(traced)
 
-    async def _work(self, job: ConversionJob, *, last_delivery: bool) -> None:
+    async def _work(self, job: schemas.ConversionJob, *, last_delivery: bool) -> None:
         started = time.perf_counter()
         attempt = _Attempt()
 
@@ -269,7 +252,7 @@ class ConversionHandler:
             attempt.count_saved(started)
 
     async def _save(
-        self, job: ConversionJob, attempt: _Attempt
+        self, job: schemas.ConversionJob, attempt: _Attempt
     ) -> tuple[models.Document, models.Version]:
         """Convert the upload and record its version, unless an earlier delivery did,
         then its document, unless that is there already: the document and the version,
@@ -292,7 +275,9 @@ class ConversionHandler:
             )
         return document, version
 
-    async def _converted(self, job: ConversionJob, attempt: _Attempt) -> models.Version:
+    async def _converted(
+        self, job: schemas.ConversionJob, attempt: _Attempt
+    ) -> models.Version:
         """Convert the upload, and record the version it makes, with its sections' ids
         where there is a version before to carry them from.
 
@@ -329,7 +314,7 @@ class ConversionHandler:
                 )
             return await records.create_version(self._database, made)
 
-    async def _replaced(self, job: ConversionJob) -> models.Version | None:
+    async def _replaced(self, job: schemas.ConversionJob) -> models.Version | None:
         """The version `job` replaces, as it is recorded: None for a guide's first."""
         if job.follows is None:
             return None
@@ -342,7 +327,7 @@ class ConversionHandler:
         return replaced
 
     async def _give_to_search(
-        self, job: ConversionJob, document: models.Document
+        self, job: schemas.ConversionJob, document: models.Document
     ) -> None:
         """Give search the version as it was recorded, with its details as they are
         answered: what the hub keeps, not what a later request asked. A version saved
