@@ -1,8 +1,9 @@
-"""Turning an uploaded .docx into a stored version of a document, and listing them.
+"""Turning an uploaded .docx into a stored version of a document, starting its save,
+and listing documents.
 
-One operation, in the order the pieces become known: read the document cdp-uploader
-delivered, parse it, and store the version it makes. What comes back is where that
-version went, which is what the record in the database points at.
+Converting is one operation, in the order the pieces become known: read the document
+cdp-uploader delivered, parse it, and store the version it makes. What comes back is
+where that version went, which is what the record in the database points at.
 
 Two buckets, and they are different kinds of thing. The source bucket is somebody
 else's layout - cdp-uploader owns those keys - and is only ever read. The docs bucket
@@ -23,6 +24,8 @@ for anything that has to fetch one.
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import re
 import time
 import urllib.parse
@@ -30,12 +33,19 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from app import config
-from app.guidance import ids, models, records
+from app.common import tracing
+from app.guidance import errors, ids, models, records, schemas
 from app.guidance.documents import store
+from app.guidance.documents.staging import models as staging_models
 from app.guidance.parsing import parser
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
+
+    from app.guidance import conversion
+    from app.guidance.documents.staging import store as staging_store
+
+logger = logging.getLogger(__name__)
 
 # What cdp-uploader names an object it has delivered: the upload it belonged to and
 # the file within it, both uuids. Matched before anything is read, because a key is
@@ -347,4 +357,248 @@ async def list_page(  # noqa: PLR0913 - each is a separate part of the query
         ],
         next_cursor=documents[-1].id if len(found) > limit else None,
         counts=await option_counts(database, metadata),
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Saving:
+    """A save under way, or finished, by the file's staging record."""
+
+    staged: staging_models.StagedDocument
+
+
+@dataclasses.dataclass(frozen=True)
+class Saved:
+    """The upload was saved already, as this guide."""
+
+    document_id: ids.DocumentId
+
+
+class SavingService:
+    """Starts the save of a staged upload, as a guide of its own or as a new version of
+    one there is already. The save itself runs off the queue (see `conversion`).
+
+    Starting the same upload's save again never starts a second one. A finished guide is
+    answered as it is, a save under way is followed, and a save that failed, or has had no
+    update for a while, is started again under the ids its first attempt reserved. A save
+    is finished once it is marked complete, not once its document is committed: search is
+    given the version between the two, so a save that failed there is started again too,
+    for the file the document was made from, whichever file of the upload is named.
+    """
+
+    def __init__(
+        self,
+        database: pymongo.asynchronous.database.AsyncDatabase,
+        staging: staging_store.StagingStore,
+        submitter: conversion.ConversionSubmitter,
+    ) -> None:
+        self._database = database
+        self._staging = staging
+        self._submitter = submitter
+
+    async def save_guide(self, new: schemas.NewDocument) -> Saving | Saved:
+        """Start saving an upload as a guide of its own.
+
+        A file whose ids are reserved for a new version of a guide there is already is
+        refused: saving it as a new guide would make a live version of that one.
+
+        Raises:
+            errors.SaveRefusedError: if the save is not started.
+        """
+        already = await records.find_by_upload(self._database, new.source.upload_id)
+
+        if already is not None:
+            return await self._save_guide_again(already, new)
+
+        staged, document_id, version_id = await self._reserved(new.source)
+
+        if await self._of_another_upload(document_id, new.source.upload_id):
+            message = (
+                f"File {new.source.file_id} is being made into a version of "
+                f"{document_id}"
+            )
+
+            raise errors.ReservedElsewhereError(message)
+
+        return await self._start(staged, _job(new, staged, document_id, version_id))
+
+    async def save_version(
+        self, document_id: ids.DocumentId, new: schemas.NewVersion
+    ) -> Saving | Saved:
+        """Start saving an upload as a new version of `document_id`, in place of the
+        version `new` says it replaces.
+
+        The upload's ids are reserved under the guide's own id, so the file's staging
+        record names the guide it is saved into.
+
+        Raises:
+            errors.SaveRefusedError: if the save is not started.
+        """
+        if await records.find(self._database, document_id) is None:
+            message = f"No guide {document_id}"
+            raise errors.NoSuchGuideError(message)
+
+        saved_from = await records.file_saved_as_version(
+            self._database, document_id, new.source.upload_id
+        )
+
+        if saved_from is None:
+            await self._require_latest(
+                document_id, new.replaces_version_id, new.source.upload_id
+            )
+
+            return await self._start_version(document_id, new)
+
+        if await self._finished(saved_from):
+            return Saved(document_id)
+
+        return await self._start_version(document_id, _from_file(new, saved_from))
+
+    async def _save_guide_again(
+        self, already: models.Document, new: schemas.NewDocument
+    ) -> Saving | Saved:
+        """Finish the save of an upload whose document is there already."""
+        if await self._finished(already.file_id):
+            return Saved(already.id)
+
+        new = _from_file(new, already.file_id)
+        staged, document_id, version_id = await self._reserved(new.source)
+
+        return await self._start(staged, _job(new, staged, document_id, version_id))
+
+    async def _start_version(
+        self, document_id: ids.DocumentId, new: schemas.NewVersion
+    ) -> Saving:
+        staged, reserved_for, version_id = await self._reserved(new.source, document_id)
+
+        if reserved_for != document_id:
+            message = f"File {new.source.file_id} is being made into {reserved_for}"
+            raise errors.ReservedElsewhereError(message)
+
+        job = _job(new, staged, document_id, version_id, new.replaces_version_id)
+
+        return await self._start(staged, job)
+
+    async def _require_latest(
+        self,
+        document_id: ids.DocumentId,
+        replaced: ids.VersionId,
+        upload_id: ids.UploadId,
+    ) -> None:
+        """Refuse unless the guide's latest version is `replaced`, or is made from
+        `upload_id`: this upload's own, committed since it was looked for."""
+        latest = await records.latest_version(self._database, document_id)
+
+        if latest is not None and (
+            latest.id == replaced or latest.upload_id == upload_id
+        ):
+            return
+
+        message = f"Version {replaced} is not the latest version of guide {document_id}"
+
+        raise errors.ReplacedVersionError(message, latest.id if latest else None)
+
+    async def _finished(self, file_id: ids.FileId) -> bool:
+        """Whether the upload's save was marked complete, or its staging record has
+        expired, so that no save can be followed or started again."""
+        staged = await self._staging.get(file_id)
+
+        return staged is None or staged.promoted_at is not None
+
+    async def _reserved(
+        self, source: schemas.Source, document_id: ids.DocumentId | None = None
+    ) -> tuple[staging_models.StagedDocument, ids.DocumentId, ids.VersionId]:
+        """The upload's staging record, and the document and version ids reserved on it:
+        `document_id`, for a new version of it, unless others were reserved before."""
+        not_staged = f"No staged file {source.file_id}: never delivered, or expired"
+
+        staged = await self._staging.get(source.file_id)
+
+        if staged is None:
+            raise errors.NotStagedError(not_staged)
+
+        # cdp-uploader keys a delivered file by the upload it belongs to, so a file id
+        # paired with another upload's id is a mistake, and would record this file
+        # against the wrong upload.
+        if not staged.path.startswith(f"{source.upload_id}/"):
+            message = f"File {source.file_id} is not part of upload {source.upload_id}"
+            raise errors.NotInUploadError(message)
+
+        if not staged.processing.is_parsed:
+            message = f"File {source.file_id} is {staged.processing.status}, not parsed"
+            raise errors.NotParsedError(message)
+
+        reserved = await self._staging.reserve_ids(source.file_id, document_id)
+
+        if (
+            reserved is None
+            or reserved.document_id is None
+            or reserved.version_id is None
+        ):
+            # Expired between reading it and reserving on it.
+            raise errors.NotStagedError(not_staged)
+
+        return reserved, reserved.document_id, reserved.version_id
+
+    async def _of_another_upload(
+        self, document_id: ids.DocumentId, upload_id: ids.UploadId
+    ) -> bool:
+        """Whether `document_id` is a guide there already, made from another upload,
+        so the file's ids are reserved for a new version of it. A guide made from
+        `upload_id` is this upload's own, committed since it was looked for."""
+        found = await records.find(self._database, document_id)
+
+        return found is not None and found.upload_id != upload_id
+
+    async def _start(
+        self, staged: staging_models.StagedDocument, job: schemas.ConversionJob
+    ) -> Saving:
+        """Send the job, unless its save is under way or done."""
+        if await self._staging.start_saving(staged.file_id):
+            await self._send(job)
+
+        return Saving(await self._staging.get(staged.file_id) or staged)
+
+    async def _send(self, job: schemas.ConversionJob) -> None:
+        try:
+            await self._submitter.submit(job)
+        except Exception as unsent:
+            logger.exception("Could not send the conversion of file %s", job.file_id)
+
+            await self._staging.fail_saving(
+                job.file_id,
+                "The conversion could not be started",
+                staging_models.ProcessingErrorCode.NOT_STARTED,
+            )
+
+            message = "The conversion could not be started; try again"
+
+            raise errors.NotStartedError(message) from unsent
+
+
+def _from_file[New: schemas.NewDocument](new: New, file_id: ids.FileId) -> New:
+    """`new`, for the file its save was started from: a save is finished under the ids
+    that file reserved, whichever file of the upload is named."""
+    source = new.source.model_copy(update={"file_id": file_id})
+
+    return new.model_copy(update={"source": source})
+
+
+def _job(
+    new: schemas.NewDocument,
+    staged: staging_models.StagedDocument,
+    document_id: ids.DocumentId,
+    version_id: ids.VersionId,
+    follows: ids.VersionId | None = None,
+) -> schemas.ConversionJob:
+    """The job that saves the staged upload as that version of that document, which
+    replaces `follows`."""
+    return schemas.ConversionJob(
+        file_id=staged.file_id,
+        source_url=f"s3://{config.get_config().source_docs_s3_bucket}/{staged.path}",
+        document_id=document_id,
+        version_id=version_id,
+        request=new,
+        follows=follows,
+        trace_id=tracing.ctx_trace_id.get(None),
     )

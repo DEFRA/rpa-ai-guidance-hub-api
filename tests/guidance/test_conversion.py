@@ -53,7 +53,7 @@ def staging(mongo_database) -> staging_store.MongoStagingStore:
 
 
 @pytest.fixture
-async def job(staging) -> conversion.ConversionJob:
+async def job(staging) -> schemas.ConversionJob:
     """The job for a staged, parsed upload with its ids reserved, its save started."""
     upload, file_id = str(uuid.uuid4()), str(uuid.uuid4())
     await staging.claim(file_id, f"{upload}/{file_id}")
@@ -62,7 +62,7 @@ async def job(staging) -> conversion.ConversionJob:
     )
     reserved = await staging.reserve_ids(file_id)
     await staging.start_saving(file_id)
-    return conversion.ConversionJob(
+    return schemas.ConversionJob(
         file_id=file_id,
         source_url=f"s3://rpa-ai-guidance-hub-source-docs/{upload}/{file_id}",
         document_id=reserved.document_id,
@@ -147,7 +147,7 @@ async def next_job(
     staging,
     job,
     converts,
-) -> conversion.ConversionJob:
+) -> schemas.ConversionJob:
     """A second upload's job, naming the first one's document."""
     next_job = await _new_version_job(staging, job, "2.0")
     converts.return_value = _stored(next_job)
@@ -426,10 +426,10 @@ _LATER_CONTENT = (
 
 async def _new_version_job(
     staging,
-    job: conversion.ConversionJob,
+    job: schemas.ConversionJob,
     version_number: str,
     upload: str | None = None,
-) -> conversion.ConversionJob:
+) -> schemas.ConversionJob:
     """Another upload's job, naming `job`'s document: a new version of its guide, that
     replaces `job`'s version."""
     upload, file_id = upload or str(uuid.uuid4()), str(uuid.uuid4())
@@ -458,15 +458,15 @@ _CHANGED_DETAILS = {"schemes": ["Scheme B"], "owner": "new.owner@example.com"}
 
 
 def _with_details(
-    job: conversion.ConversionJob, details: dict[str, object]
-) -> conversion.ConversionJob:
+    job: schemas.ConversionJob, details: dict[str, object]
+) -> schemas.ConversionJob:
     """`job`, with the details given with its upload."""
     return job.model_copy(
         update={"request": job.request.model_copy(update={"metadata": details})}
     )
 
 
-def _stored(job: conversion.ConversionJob) -> models.StoredDocument:
+def _stored(job: schemas.ConversionJob) -> models.StoredDocument:
     """Where `job`'s conversion stored its version."""
     return models.StoredDocument(
         document_id=job.document_id,
