@@ -147,6 +147,7 @@ protected_routes.include_router(admin_router.router)
 
 app.include_router(health_router.router)
 app.include_router(staging_router.callback_router)
+app.include_router(batches_router.callback_router)
 app.include_router(protected_routes)
 
 _generated_openapi = app.openapi

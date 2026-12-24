@@ -181,6 +181,8 @@ class StagedDocument:
     version_id: ids.VersionId | None = None
     # When the document made from this file was committed (see store.promote).
     promoted_at: datetime | None = None
+    # The zip file of the batch it was uploaded in, if not uploaded on its own.
+    batch_id: ids.FileId | None = None
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -196,6 +198,7 @@ class StagedDocument:
             "document_id": self.document_id,
             "version_id": self.version_id,
             "promoted_at": self.promoted_at,
+            "batch_id": self.batch_id,
         }
 
     @classmethod
@@ -241,4 +244,5 @@ class StagedDocument:
             document_id=document.get("document_id", None),
             version_id=document.get("version_id", None),
             promoted_at=promoted_at,
+            batch_id=document.get("batch_id", None),
         )

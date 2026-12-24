@@ -25,7 +25,6 @@ class BatchStatus(enum.StrEnum):
 
 
 class ProblemCode(enum.StrEnum):
-    UPLOAD_REFUSED = "upload_refused"
     INVALID_ZIP = "invalid_zip"
     INVALID_MANIFEST = "invalid_manifest"
     INVALID_DETAILS = "invalid_details"
@@ -199,6 +198,7 @@ class BatchSummary:
     file_id: guidance_ids.FileId
     status: BatchStatus
     created_at: dt.datetime
+    updated_at: dt.datetime
     expires_at: dt.datetime
     guide_count: int
     problem_count: int
@@ -209,6 +209,7 @@ class BatchSummary:
             file_id=document["_id"],
             status=BatchStatus(document["status"]),
             created_at=_in_utc(document["createdAt"]),
+            updated_at=_in_utc(document["updatedAt"]),
             expires_at=_in_utc(document["expiresAt"]),
             guide_count=document["guideCount"],
             problem_count=document["problemCount"],

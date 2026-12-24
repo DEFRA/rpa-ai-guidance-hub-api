@@ -2238,7 +2238,6 @@
       },
       "app__guide_batches__models__ProblemCode": {
         "enum": [
-          "upload_refused",
           "invalid_zip",
           "invalid_manifest",
           "invalid_details",
@@ -2669,6 +2668,46 @@
           }
         ],
         "summary": "List Batches",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/guides/staging/batches/callback": {
+      "post": {
+        "description": "Take a zip file from cdp-uploader, and import it in the background. One that was\nrefused makes no batch: cdp-uploader's own status says why.",
+        "operationId": "handle_callback_guides_staging_batches_callback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCallbackPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handle Callback",
         "tags": [
           "admin"
         ]

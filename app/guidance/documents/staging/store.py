@@ -31,7 +31,14 @@ _STALE_SAVE = timedelta(minutes=10)
 
 
 class StagingStore(Protocol):
-    async def claim(self, file_id: ids.FileId, path: str) -> bool: ...
+    async def claim(
+        self,
+        file_id: ids.FileId,
+        path: str,
+        *,
+        batch_id: ids.FileId | None = None,
+        retention: timedelta | None = None,
+    ) -> bool: ...
 
     async def mark_complete(
         self, file_id: ids.FileId, info: parsing_models.MinimalDocumentInfo
@@ -100,8 +107,19 @@ class MongoStagingStore:
         )
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
-    async def claim(self, file_id: ids.FileId, path: str) -> bool:
+    async def claim(
+        self,
+        file_id: ids.FileId,
+        path: str,
+        *,
+        batch_id: ids.FileId | None = None,
+        retention: timedelta | None = None,
+    ) -> bool:
+        """Stage the file, unless it is staged already, for `retention` if given, else
+        the store's own. Names the batch it was uploaded in, if any."""
         now = datetime.now(UTC)
+        kept_for = retention or timedelta(seconds=self._retention_seconds)
+        batch = {} if batch_id is None else {"batch_id": batch_id}
 
         try:
             await self._collection.update_one(
@@ -114,9 +132,9 @@ class MongoStagingStore:
                         _STAGE: staging_models.ProcessingStage.PARSE.value,
                         _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
                         "updated_at": now,
-                        "expires_at": now + timedelta(seconds=self._retention_seconds),
+                        "expires_at": now + kept_for,
                     },
-                    "$setOnInsert": {"path": path, "created_at": now},
+                    "$setOnInsert": {"path": path, "created_at": now, **batch},
                 },
                 upsert=True,
             )
@@ -311,8 +329,11 @@ class MongoStagingStore:
                 "$set": {
                     "processing": started.to_document(),
                     "updated_at": now,
-                    "expires_at": now + timedelta(seconds=self._retention_seconds),
-                }
+                },
+                # A file of a batch may be kept for longer already.
+                "$max": {
+                    "expires_at": now + timedelta(seconds=self._retention_seconds)
+                },
             },
         )
         return bool(result.modified_count)

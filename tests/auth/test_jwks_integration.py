@@ -24,6 +24,7 @@ AUTH_LOGGER = "app.auth.service"
 
 PUBLIC_OPERATIONS = {
     ("POST", "/guides/staging/callback"),
+    ("POST", "/guides/staging/batches/callback"),
 }
 
 LEVELS = ["global", "router", "include", "route", "param"]

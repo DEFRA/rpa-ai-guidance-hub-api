@@ -1,26 +1,37 @@
-"""Following guides uploaded in bulk, over HTTP, for the hub's admins.
+"""Uploading guides in bulk, over HTTP, for the hub's admins.
 
 The caller is the UI, which enforces `Hub.Admin`. It has cdp-uploader take one zip file,
-and follows the batch by the id cdp-uploader gave that file, as it does a guide uploaded
-on its own.
+deliver it to the source documents bucket, and call back here. The UI then follows the
+batch by the id cdp-uploader gave that file, as it does a guide uploaded on its own.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+import datetime as dt
+import logging
+from typing import TYPE_CHECKING, Annotated, Any
 
 import fastapi
 
-from app.common import mongo
+from app import config
+from app.admin import tasks
+from app.common import mongo, s3
 from app.guidance import ids as guidance_ids
 from app.guidance.documents.staging import router as staging_router
+from app.guidance.documents.staging import schemas as staging_schemas
+from app.guidance.documents.staging import service as staging_service
 from app.guidance.documents.staging import store as staging_store
-from app.guide_batches import schemas, store
+from app.guide_batches import importing, schemas, store
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
 
-router = fastapi.APIRouter(prefix="/guides/staging/batches", tags=["admin"])
+logger = logging.getLogger(__name__)
+
+PREFIX = "/guides/staging/batches"
+
+router = fastapi.APIRouter(prefix=PREFIX, tags=["admin"])
+callback_router = fastapi.APIRouter(prefix=PREFIX, tags=["admin"])
 
 Database = Annotated[
     "pymongo.asynchronous.database.AsyncDatabase", fastapi.Depends(mongo.get_db)
@@ -28,6 +39,29 @@ Database = Annotated[
 Staging = Annotated[
     staging_store.StagingStore, fastapi.Depends(staging_router.get_staging_store)
 ]
+
+
+def _retention() -> dt.timedelta:
+    return dt.timedelta(seconds=config.get_config().guide_batch_retention_seconds)
+
+
+def get_batch_importer(
+    database: Database,
+    staging: Staging,
+    checking: Annotated[
+        staging_service.StagingService,
+        fastapi.Depends(staging_router.get_staging_service),
+    ],
+    s3_client: Annotated[Any, fastapi.Depends(s3.get_s3_client)],
+) -> importing.BatchImporter:
+    return importing.BatchImporter(
+        database,
+        staging,
+        checking,
+        s3_client=s3_client,
+        bucket=config.get_config().source_docs_s3_bucket,
+        retention=_retention(),
+    )
 
 
 @router.get("")
@@ -61,3 +95,28 @@ async def read_batch(
     staged = await staging.get_many([guide.file_id for guide in batch.guides])
 
     return schemas.BatchResponse.from_models(batch, staged)
+
+
+@callback_router.post("/callback", status_code=fastapi.status.HTTP_202_ACCEPTED)
+async def handle_callback(
+    payload: staging_schemas.UploadCallbackPayload,
+    database: Database,
+    importer: Annotated[importing.BatchImporter, fastapi.Depends(get_batch_importer)],
+) -> fastapi.Response:
+    """Take a zip file from cdp-uploader, and import it in the background. One that was
+    refused makes no batch: cdp-uploader's own status says why."""
+    zip_files = payload.uploaded_documents()
+    if not zip_files:
+        logger.info("Guide batch callback named no completed file")
+        return fastapi.Response(status_code=fastapi.status.HTTP_204_NO_CONTENT)
+
+    for zip_file in zip_files:
+        if not await store.claim(database, zip_file.file_id, retention=_retention()):
+            logger.info(
+                "Ignoring duplicate callback for guide batch %s", zip_file.file_id
+            )
+            continue
+
+        tasks.start(importer.run, zip_file.file_id, zip_file.s3_key)
+
+    return fastapi.Response(status_code=fastapi.status.HTTP_202_ACCEPTED)
