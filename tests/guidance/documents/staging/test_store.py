@@ -657,3 +657,20 @@ class TestARecordWrittenBeforeProcessingWasKept:
 
         staged = await staging_store.get(file_id)
         assert staged.processing.status == models.ProcessingStatus.COMPLETE
+
+
+class TestGetMany:
+    async def test_answers_those_that_are_staged_by_id(self, staging_store):
+        first, second = f"file-{uuid.uuid4()}", f"file-{uuid.uuid4()}"
+        await staging_store.claim(first, "upload/first")
+        await staging_store.claim(second, "upload/second")
+
+        found = await staging_store.get_many([first, second, "never-staged"])
+
+        assert {file_id: staged.path for file_id, staged in found.items()} == {
+            first: "upload/first",
+            second: "upload/second",
+        }
+
+    async def test_asks_for_nothing_when_given_nothing(self, staging_store):
+        assert await staging_store.get_many([]) == {}

@@ -21,6 +21,8 @@ from app.guidance import conversion, guide_links, link_choices, records, service
 from app.guidance import router as guidance_router
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import store as staging_store
+from app.guide_batches import records as batch_records
+from app.guide_batches import router as batches_router
 from app.health import router as health_router
 from app.preferences import router as preferences_router
 from app.reference import router as reference_router
@@ -50,6 +52,7 @@ async def lifespan(application: fastapi.FastAPI) -> AsyncGenerator[None]:
     await user_records.ensure_indexes(database)
     await guide_links.ensure_indexes(database)
     await link_choices.ensure_indexes(database)
+    await batch_records.ensure_indexes(database)
     await user_records.convert_pins_kept_as_ids(database)
 
     s3_client = s3.get_s3_client()
@@ -139,6 +142,7 @@ protected_routes.include_router(preferences_router.router)
 protected_routes.include_router(search_router.router)
 protected_routes.include_router(search_router.titles_router)
 protected_routes.include_router(admin_router.router)
+protected_routes.include_router(batches_router.router)
 
 app.include_router(health_router.router)
 app.include_router(staging_router.callback_router)
