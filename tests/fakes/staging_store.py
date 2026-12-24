@@ -8,8 +8,9 @@ claimed and tracked independently.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.guidance.documents.staging import models, store
 from app.guidance.parsing import errors
@@ -21,7 +22,14 @@ class InMemoryStagingStore(store.StagingStore):
     def __init__(self) -> None:
         self.records: dict[str, models.StagedDocument] = {}
 
-    async def claim(self, file_id: str, path: str) -> bool:
+    async def claim(
+        self,
+        file_id: str,
+        path: str,
+        *,
+        batch_id: uuid.UUID | None = None,
+        retention: timedelta | None = None,  # noqa: ARG002 - nothing here expires
+    ) -> bool:
         existing = self.records.get(file_id)
 
         if (
@@ -41,6 +49,7 @@ class InMemoryStagingStore(store.StagingStore):
                 path=path,
                 created_at=now,
                 updated_at=now,
+                batch_id=batch_id,
             )
 
         self.records[file_id] = replace(

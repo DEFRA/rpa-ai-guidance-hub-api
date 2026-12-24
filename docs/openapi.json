@@ -2374,6 +2374,58 @@
         ]
       }
     },
+    "/admin/guide-batches/{batch_id}/callback": {
+      "post": {
+        "description": "Take the batch's zip file from cdp-uploader, and import it in the background.",
+        "operationId": "handle_callback_admin_guide_batches__batch_id__callback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCallbackPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handle Callback",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/search-index/rebuild": {
       "post": {
         "description": "Give the search service every guide's latest version again, as a save does. It\ndeletes nothing first, and answers at once: the log says how it went.",
