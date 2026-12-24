@@ -38,6 +38,10 @@ def test_lifespan(mocker):
     ensure_choice_indexes = mocker.patch(
         "app.guidance.link_choices.ensure_indexes", mocker.AsyncMock()
     )
+    # And the one that removes a batch of guides once it expires.
+    ensure_batch_indexes = mocker.patch(
+        "app.guide_batches.records.ensure_indexes", mocker.AsyncMock()
+    )
     # And pins kept as guide ids become pins, before a request reads one.
     convert_pins = mocker.patch(
         "app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock()
@@ -54,6 +58,7 @@ def test_lifespan(mocker):
         ensure_user_indexes.assert_awaited_once()
         ensure_link_indexes.assert_awaited_once()
         ensure_choice_indexes.assert_awaited_once()
+        ensure_batch_indexes.assert_awaited_once()
         convert_pins.assert_awaited_once()
         refresh_links.assert_called_once()
 
@@ -69,6 +74,7 @@ def _a_lifespan_with_no_database(mocker):
     mocker.patch("app.users.records.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.guidance.guide_links.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.guidance.link_choices.ensure_indexes", mocker.AsyncMock())
+    mocker.patch("app.guide_batches.records.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock())
     mocker.patch("app.guidance.guide_links.refresh_out_of_date", mocker.AsyncMock())
 

@@ -82,6 +82,7 @@ or malformed, naming the offending variable. Copy `.env.example` to `.env` for l
 | `HTTP_PROXY` | no | Outbound proxy | |
 | `ENABLE_METRICS` | no | Emit CloudWatch EMF metrics, see [Custom Cloudwatch Metrics](#custom-cloudwatch-metrics) | `false` |
 | `STAGING_RETENTION_SECONDS` | no | How long a staged document's minimal parse is kept awaiting user action | `14400` (4 hours) |
+| `GUIDE_BATCH_RETENTION_SECONDS` | no | How long a batch of uploaded guides, and its staged documents, are kept awaiting review | `86400` (24 hours) |
 | `FEATURE_SBI_BOOKMARKS` | no | Whether a guide can be bookmarked to an SBI, as well as to a case ID. When false, a new SBI is refused (422). Turn it on in the UI too, which otherwise shows the SBI choices disabled | `false` |
 | `USE_AUTH` | no | Require a CDP web-identity token on API routes, see [Authentication](#authentication) | `false` |
 | `CDP_JWT_ISSUER` | with `USE_AUTH` (set by CDP) | Expected token issuer (`iss`) | |
@@ -481,6 +482,8 @@ than given up as refused.
 | `POST: /guides/staging/callback` | cdp-uploader callback for an uploaded file (202; processed in the background) |
 | `GET: /guides/staging/{file_id}` | Conversion outcome of a staged file, and how far its save has got (404 if unknown) |
 | `POST: /admin/search-index/rebuild` | Starts sending every guide's newest version to the search service (201 at once; the log says how it went); body `{"requestedBy": ...}` |
+| `POST: /admin/guide-batches` | Creates a batch of guides that awaits its zip file (201); body `{"createdBy": {"id": ..., "displayName": ...}}` |
+| `GET: /admin/guide-batches/{id}` | How far a batch has got: its guides, and what stops it (404 if unknown or expired) |
 
 All routes except `/health`, `/health/sqs-worker/status` and the generated docs require a token when `USE_AUTH=true`, see
 [Authentication](#authentication).
