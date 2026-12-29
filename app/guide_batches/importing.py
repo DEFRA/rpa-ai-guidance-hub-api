@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from app.guidance import ids as guidance_ids
     from app.guidance.documents.staging import service as staging_service
     from app.guidance.documents.staging import store as staging_store
+    from app.guide_batches import manifest
 
 logger = logging.getLogger(__name__)
 
@@ -82,26 +83,33 @@ class BatchImporter:
 
         # One at a time: parsing is heavy, and requests share this process.
         for listed, guide in zip(opened.guides, guides, strict=True):
-            content = await asyncio.to_thread(opened.read, listed)
-            await self._stage(batch_id, guide, content)
+            document = staging_models.UploadedDocument(
+                file_id=guide.file_id, s3_key=f"{guide.upload_id}/{guide.file_id}"
+            )
+
+            await asyncio.to_thread(self._deliver, opened, listed, document)
+            await self._stage(batch_id, document)
             await store.touch(self._database, batch_id)
 
         return await self._unsupported(guides)
 
-    async def _stage(
-        self, batch_id: guidance_ids.FileId, guide: models.BatchGuide, content: bytes
+    def _deliver(
+        self,
+        opened: bundle.Bundle,
+        listed: manifest.GuideDetails,
+        document: staging_models.UploadedDocument,
     ) -> None:
-        document = staging_models.UploadedDocument(
-            file_id=guide.file_id, s3_key=f"{guide.upload_id}/{guide.file_id}"
+        """Put the document in the bucket. Its content is let go of on return, as the
+        check that follows reads its own copy."""
+        self._s3.put_object(
+            Bucket=self._bucket, Key=document.s3_key, Body=opened.read(listed)
         )
 
-        await asyncio.to_thread(
-            self._s3.put_object,
-            Bucket=self._bucket,
-            Key=document.s3_key,
-            Body=content,
-        )
-
+    async def _stage(
+        self,
+        batch_id: guidance_ids.FileId,
+        document: staging_models.UploadedDocument,
+    ) -> None:
         await self._staging.claim(
             document.file_id,
             document.s3_key,
