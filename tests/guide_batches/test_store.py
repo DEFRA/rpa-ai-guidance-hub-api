@@ -50,6 +50,12 @@ class TestClaimingABatch:
     async def test_one_never_uploaded_is_not_found(self, database):
         assert await store.find(database, str(uuid.uuid4())) is None
 
+    async def test_an_expired_one_mongo_has_yet_to_remove_is_not_found(self, database):
+        file_id = str(uuid.uuid4())
+        await store.claim(database, file_id, retention=-RETENTION)
+
+        assert await store.find(database, file_id) is None
+
 
 class TestListingBatches:
     async def test_they_are_newest_first(self, database):
@@ -64,6 +70,16 @@ class TestListingBatches:
         listed = [batch.file_id for batch in await store.list_batches(database)]
 
         assert [each for each in listed if each in {older, newer}] == [newer, older]
+
+    async def test_an_expired_one_mongo_has_yet_to_remove_is_left_out(self, database):
+        expired, current = str(uuid.uuid4()), str(uuid.uuid4())
+        await store.claim(database, expired, retention=-RETENTION)
+        await store.claim(database, current, retention=RETENTION)
+
+        listed = {batch.file_id for batch in await store.list_batches(database)}
+
+        assert current in listed
+        assert expired not in listed
 
 
 class TestABatchAsStored:

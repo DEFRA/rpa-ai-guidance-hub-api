@@ -5,7 +5,7 @@ expires. A converted guide does not need its batch, which only gets it that far.
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pymongo.errors
 
@@ -57,7 +57,8 @@ async def find(
     database: pymongo.asynchronous.database.AsyncDatabase,
     file_id: guidance_ids.FileId,
 ) -> models.GuideBatch | None:
-    found = await database[BATCHES].find_one({"_id": file_id})
+    """The batch, unless it has expired."""
+    found = await database[BATCHES].find_one({"_id": file_id, **_not_expired()})
     return None if found is None else models.GuideBatch.from_document(found)
 
 
@@ -68,6 +69,7 @@ async def list_batches(
     """Every batch that has not expired, newest first."""
     cursor = await database[BATCHES].aggregate(
         [
+            {"$match": _not_expired()},
             {"$sort": {"createdAt": -1, "_id": 1}},
             {
                 "$project": {
@@ -81,3 +83,8 @@ async def list_batches(
         ]
     )
     return [models.BatchSummary.from_document(found) async for found in cursor]
+
+
+def _not_expired() -> dict[str, Any]:
+    """Mongo removes expired batches in the background, so some are still there."""
+    return {"expiresAt": {"$gt": dt.datetime.now(tz=dt.UTC)}}

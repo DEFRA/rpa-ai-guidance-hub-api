@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 import pydantic
-from pydantic.alias_generators import to_camel
+from pydantic import alias_generators
 
 from app.guidance import ids as guidance_ids
 from app.guidance.documents.staging import models as staging_models
@@ -16,7 +16,9 @@ from app.guide_batches import models
 
 
 class ProblemResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     code: models.ProblemCode
     message: str
@@ -38,7 +40,9 @@ class ProblemResponse(pydantic.BaseModel):
 class ReplacedVersionResponse(pydantic.BaseModel):
     """The guide the document is a new version of, as it was when they were matched."""
 
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     guide_id: guidance_ids.DocumentId
     version_id: guidance_ids.VersionId
@@ -60,7 +64,9 @@ class BatchGuideResponse(pydantic.BaseModel):
     `GET /guides/staging/{file_id}` answers it: null until the file is staged, and once
     its staging record has expired."""
 
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     file_id: guidance_ids.FileId
     file: str
@@ -117,7 +123,9 @@ class BatchResponse(pydantic.BaseModel):
     """A batch, named by its zip file's `fileId`: `ready` when every guide can be
     converted, `failed` when `problems` stop it, and then none can."""
 
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     file_id: guidance_ids.FileId = pydantic.Field(
         description="The uploaded zip file's, which the batch is keyed by"
@@ -148,7 +156,9 @@ class BatchResponse(pydantic.BaseModel):
 
 
 class BatchSummaryResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     file_id: guidance_ids.FileId = pydantic.Field(
         description="The uploaded zip file's, which the batch is keyed by"
