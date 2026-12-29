@@ -482,8 +482,8 @@ than given up as refused.
 | `POST: /guides/staging/callback` | cdp-uploader callback for an uploaded file (202; processed in the background) |
 | `GET: /guides/staging/{file_id}` | Conversion outcome of a staged file, and how far its save has got (404 if unknown) |
 | `POST: /admin/search-index/rebuild` | Starts sending every guide's newest version to the search service (201 at once; the log says how it went); body `{"requestedBy": ...}` |
-| `POST: /admin/guide-batches` | Creates a batch of guides that awaits its zip file (201); body `{"createdBy": {"id": ..., "displayName": ...}}` |
-| `GET: /admin/guide-batches/{id}` | How far a batch has got: its guides, and what stops it (404 if unknown or expired) |
+| `GET: /guides/staging/batches` | The batches of guides that have not expired, newest first, with how many guides and problems each has |
+| `GET: /guides/staging/batches/{file_id}` | How far a batch of guides uploaded as one zip file has got: its guides, and what stops it (404 if unknown or expired) |
 
 All routes except `/health`, `/health/sqs-worker/status` and the generated docs require a token when `USE_AUTH=true`, see
 [Authentication](#authentication).

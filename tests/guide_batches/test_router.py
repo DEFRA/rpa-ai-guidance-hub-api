@@ -1,4 +1,4 @@
-"""Creating and following a batch of guides over HTTP, with a real MongoDB."""
+"""Following a batch of guides over HTTP, with a real MongoDB."""
 
 from __future__ import annotations
 
@@ -13,11 +13,10 @@ from app.common import mongo
 from app.guidance import ids as guidance_ids
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import router as staging_router
-from app.guide_batches import models, records
+from app.guide_batches import models, store
 from tests.fakes import staging_store as fake_staging_store
 
-BATCHES = "/admin/guide-batches"
-ADMIN = {"id": "user-1", "displayName": "Dev User"}
+BATCHES = "/guides/staging/batches"
 
 
 @pytest.fixture
@@ -54,38 +53,52 @@ def _guide(file_id: str, **details) -> models.BatchGuide:
     )
 
 
-async def _with_guides(client, database, *guides: models.BatchGuide) -> str:
-    batch_id = (await client.post(BATCHES, json={"createdBy": ADMIN})).json()["id"]
-    await database[records.BATCHES].update_one(
-        {"_id": uuid.UUID(batch_id)},
+async def _with_guides(database, *guides: models.BatchGuide) -> str:
+    file_id = str(uuid.uuid4())
+    await store.claim(database, file_id, retention=dt.timedelta(hours=24))
+    await database[store.BATCHES].update_one(
+        {"_id": file_id},
         {"$set": {"guides": [guide.to_document() for guide in guides]}},
     )
-    return batch_id
+    return file_id
 
 
-class TestCreatingABatch:
-    async def test_answers_a_batch_awaiting_its_upload(self, client):
-        response = await client.post(BATCHES, json={"createdBy": ADMIN})
+class TestListingBatches:
+    async def test_each_says_how_many_guides_and_problems_it_has(
+        self, client, mongo_database
+    ):
+        file_id = await _with_guides(mongo_database, _guide("one"), _guide("two"))
 
-        body = response.json()
-        assert response.status_code == 201
-        assert body["status"] == "awaiting_upload"
-        assert body["s3Path"] == f"guide-batches/{body['id']}"
-        assert body["createdBy"] == ADMIN
-        assert body["guides"] == []
-        assert body["problems"] == []
+        response = await client.get(BATCHES)
 
-    async def test_wants_to_know_who_is_uploading(self, client):
-        response = await client.post(BATCHES, json={})
-
-        assert response.status_code == 422
+        assert response.status_code == 200
+        [batch] = [
+            each for each in response.json()["batches"] if each["fileId"] == file_id
+        ]
+        assert batch["status"] == "processing"
+        assert batch["guideCount"] == 2
+        assert batch["problemCount"] == 0
+        assert batch["createdAt"] < batch["expiresAt"]
+        assert "guides" not in batch
 
 
 class TestReadingABatch:
-    async def test_one_never_created_is_not_found(self, client):
-        response = await client.get(f"{BATCHES}/{uuid.uuid7()}")
+    async def test_one_never_uploaded_is_not_found(self, client):
+        response = await client.get(f"{BATCHES}/{uuid.uuid4()}")
 
         assert response.status_code == 404
+
+    async def test_one_just_uploaded_is_processing(self, client, mongo_database):
+        file_id = await _with_guides(mongo_database)
+
+        response = await client.get(f"{BATCHES}/{file_id}")
+
+        body = response.json()
+        assert response.status_code == 200
+        assert body["fileId"] == file_id
+        assert body["status"] == "processing"
+        assert body["guides"] == []
+        assert body["problems"] == []
 
     async def test_each_guide_says_what_converting_it_would_do(
         self, client, mongo_database
@@ -94,15 +107,14 @@ class TestReadingABatch:
         latest = models.ReplacedVersion(
             guide_id, guidance_ids.new_version_id(), "Claims", "1.0"
         )
-        batch_id = await _with_guides(
-            client,
+        file_id = await _with_guides(
             mongo_database,
             _guide("new"),
             _guide("update", replaces=latest),
             _guide("held", replaces=latest, version_number="1.0"),
         )
 
-        guides = (await client.get(f"{BATCHES}/{batch_id}")).json()["guides"]
+        guides = (await client.get(f"{BATCHES}/{file_id}")).json()["guides"]
 
         assert [guide["action"] for guide in guides] == [
             "new",
@@ -128,11 +140,11 @@ class TestReadingABatch:
             updated_at=now,
             title="Read from the document",
         )
-        batch_id = await _with_guides(
-            client, mongo_database, _guide("staged"), _guide("waiting")
+        file_id = await _with_guides(
+            mongo_database, _guide("staged"), _guide("waiting")
         )
 
-        staged, waiting = (await client.get(f"{BATCHES}/{batch_id}")).json()["guides"]
+        staged, waiting = (await client.get(f"{BATCHES}/{file_id}")).json()["guides"]
 
         assert staged["processing"]["status"] == "complete"
         assert staged["title"] == "Read from the document"

@@ -1,7 +1,8 @@
 """A batch of guides, uploaded as one zip file with a manifest of their details.
 
-A batch keeps what the manifest said of each guide, and what stopped the batch. How far
-each guide has got is on its file's staging record, as for a guide uploaded on its own.
+A batch is known by the id cdp-uploader gave its zip file. It keeps what the manifest
+said of each guide, and what stopped the batch. How far each guide has got is on its
+file's staging record, as for a guide uploaded on its own.
 """
 
 from __future__ import annotations
@@ -13,11 +14,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.guidance import ids as guidance_ids
-from app.guide_batches import ids
 
 
 class BatchStatus(enum.StrEnum):
-    AWAITING_UPLOAD = "awaiting_upload"
     PROCESSING = "processing"
     # Every guide can be converted.
     READY = "ready"
@@ -160,30 +159,18 @@ class BatchGuide:
 
 @dataclasses.dataclass(frozen=True)
 class GuideBatch:
-    id: ids.BatchId
+    file_id: guidance_ids.FileId
     status: BatchStatus
-    created_by_id: str
     created_at: dt.datetime
     updated_at: dt.datetime
     expires_at: dt.datetime
-    created_by_display_name: str | None = None
     guides: tuple[BatchGuide, ...] = ()
     problems: tuple[Problem, ...] = ()
 
-    @property
-    def s3_path(self) -> str:
-        """Where cdp-uploader is asked to deliver the batch's zip file, in the source
-        documents bucket."""
-        return f"guide-batches/{self.id}"
-
     def to_document(self) -> dict[str, Any]:
         return {
-            "_id": self.id,
+            "_id": self.file_id,
             "status": self.status.value,
-            "createdBy": {
-                "id": self.created_by_id,
-                "displayName": self.created_by_display_name,
-            },
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
             "expiresAt": self.expires_at,
@@ -194,15 +181,36 @@ class GuideBatch:
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> GuideBatch:
         return cls(
-            id=document["_id"],
+            file_id=document["_id"],
             status=BatchStatus(document["status"]),
-            created_by_id=document["createdBy"]["id"],
-            created_by_display_name=document["createdBy"]["displayName"],
             created_at=_in_utc(document["createdAt"]),
             updated_at=_in_utc(document["updatedAt"]),
             expires_at=_in_utc(document["expiresAt"]),
             guides=tuple(map(BatchGuide.from_document, document["guides"])),
             problems=tuple(map(Problem.from_document, document["problems"])),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class BatchSummary:
+    """A batch as it is listed: how many guides and problems it has, not what they are."""
+
+    file_id: guidance_ids.FileId
+    status: BatchStatus
+    created_at: dt.datetime
+    expires_at: dt.datetime
+    guide_count: int
+    problem_count: int
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> BatchSummary:
+        return cls(
+            file_id=document["_id"],
+            status=BatchStatus(document["status"]),
+            created_at=_in_utc(document["createdAt"]),
+            expires_at=_in_utc(document["expiresAt"]),
+            guide_count=document["guideCount"],
+            problem_count=document["problemCount"],
         )
 
 

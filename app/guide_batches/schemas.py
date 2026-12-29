@@ -3,25 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import pydantic
 from pydantic.alias_generators import to_camel
 
 from app.guidance import ids as guidance_ids
-from app.guidance import schemas as guidance_schemas
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import schemas as staging_schemas
-from app.guide_batches import ids, models
-
-
-class NewBatch(pydantic.BaseModel):
-    """Who is uploading the batch: the hub user the UI vouches for."""
-
-    created_by: guidance_schemas.Person = pydantic.Field(alias="createdBy")
-
-    model_config = pydantic.ConfigDict(extra="forbid")
+from app.guide_batches import models
 
 
 class ProblemResponse(pydantic.BaseModel):
@@ -123,17 +114,13 @@ class BatchGuideResponse(pydantic.BaseModel):
 
 
 class BatchResponse(pydantic.BaseModel):
-    """A batch: `ready` when every guide can be converted, `failed` when `problems` stop
-    it, and then none can."""
+    """A batch, named by its zip file's `fileId`: `ready` when every guide can be
+    converted, `failed` when `problems` stop it, and then none can."""
 
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    id: ids.BatchId
+    file_id: guidance_ids.FileId
     status: models.BatchStatus
-    s3_path: str = pydantic.Field(
-        description="The `s3Path` to give cdp-uploader for the batch's zip file"
-    )
-    created_by: guidance_schemas.Person
     created_at: dt.datetime
     expires_at: dt.datetime
     guides: list[BatchGuideResponse]
@@ -146,12 +133,8 @@ class BatchResponse(pydantic.BaseModel):
         staged: Mapping[guidance_ids.FileId, staging_models.StagedDocument],
     ) -> BatchResponse:
         return cls(
-            id=batch.id,
+            file_id=batch.file_id,
             status=batch.status,
-            s3_path=batch.s3_path,
-            created_by=guidance_schemas.Person(
-                id=batch.created_by_id, displayName=batch.created_by_display_name
-            ),
             created_at=batch.created_at,
             expires_at=batch.expires_at,
             guides=[
@@ -160,3 +143,35 @@ class BatchResponse(pydantic.BaseModel):
             ],
             problems=[ProblemResponse.from_model(each) for each in batch.problems],
         )
+
+
+class BatchSummaryResponse(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    file_id: guidance_ids.FileId
+    status: models.BatchStatus
+    created_at: dt.datetime
+    expires_at: dt.datetime
+    guide_count: int
+    problem_count: int
+
+    @classmethod
+    def from_model(cls, batch: models.BatchSummary) -> BatchSummaryResponse:
+        return cls(
+            file_id=batch.file_id,
+            status=batch.status,
+            created_at=batch.created_at,
+            expires_at=batch.expires_at,
+            guide_count=batch.guide_count,
+            problem_count=batch.problem_count,
+        )
+
+
+class BatchesResponse(pydantic.BaseModel):
+    """The batches that have not expired, newest first."""
+
+    batches: list[BatchSummaryResponse]
+
+    @classmethod
+    def from_models(cls, batches: Iterable[models.BatchSummary]) -> BatchesResponse:
+        return cls(batches=[BatchSummaryResponse.from_model(each) for each in batches])

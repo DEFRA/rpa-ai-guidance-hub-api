@@ -115,19 +115,20 @@
         "type": "object"
       },
       "BatchResponse": {
-        "description": "A batch: `ready` when every guide can be converted, `failed` when `problems` stop\nit, and then none can.",
+        "description": "A batch, named by its zip file's `fileId`: `ready` when every guide can be\nconverted, `failed` when `problems` stop it, and then none can.",
         "properties": {
           "createdAt": {
             "format": "date-time",
             "title": "Createdat",
             "type": "string"
           },
-          "createdBy": {
-            "$ref": "#/components/schemas/Person"
-          },
           "expiresAt": {
             "format": "date-time",
             "title": "Expiresat",
+            "type": "string"
+          },
+          "fileId": {
+            "title": "Fileid",
             "type": "string"
           },
           "guides": {
@@ -137,11 +138,6 @@
             "title": "Guides",
             "type": "array"
           },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/app__guide_batches__schemas__ProblemResponse"
@@ -149,20 +145,13 @@
             "title": "Problems",
             "type": "array"
           },
-          "s3Path": {
-            "description": "The `s3Path` to give cdp-uploader for the batch's zip file",
-            "title": "S3Path",
-            "type": "string"
-          },
           "status": {
             "$ref": "#/components/schemas/BatchStatus"
           }
         },
         "required": [
-          "id",
+          "fileId",
           "status",
-          "s3Path",
-          "createdBy",
           "createdAt",
           "expiresAt",
           "guides",
@@ -173,13 +162,68 @@
       },
       "BatchStatus": {
         "enum": [
-          "awaiting_upload",
           "processing",
           "ready",
           "failed"
         ],
         "title": "BatchStatus",
         "type": "string"
+      },
+      "BatchSummaryResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "fileId": {
+            "title": "Fileid",
+            "type": "string"
+          },
+          "guideCount": {
+            "title": "Guidecount",
+            "type": "integer"
+          },
+          "problemCount": {
+            "title": "Problemcount",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BatchStatus"
+          }
+        },
+        "required": [
+          "fileId",
+          "status",
+          "createdAt",
+          "expiresAt",
+          "guideCount",
+          "problemCount"
+        ],
+        "title": "BatchSummaryResponse",
+        "type": "object"
+      },
+      "BatchesResponse": {
+        "description": "The batches that have not expired, newest first.",
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/BatchSummaryResponse"
+            },
+            "title": "Batches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batches"
+        ],
+        "title": "BatchesResponse",
+        "type": "object"
       },
       "Because": {
         "description": "Why a link goes to a guide in the hub.",
@@ -810,20 +854,6 @@
           "from"
         ],
         "title": "MoveOperation",
-        "type": "object"
-      },
-      "NewBatch": {
-        "additionalProperties": false,
-        "description": "Who is uploading the batch: the hub user the UI vouches for.",
-        "properties": {
-          "createdBy": {
-            "$ref": "#/components/schemas/Person"
-          }
-        },
-        "required": [
-          "createdBy"
-        ],
-        "title": "NewBatch",
         "type": "object"
       },
       "NewChoice": {
@@ -2278,102 +2308,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/admin/guide-batches": {
-      "post": {
-        "description": "Create a batch that awaits its zip file.",
-        "operationId": "create_batch_admin_guide_batches_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewBatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Batch",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/admin/guide-batches/{batch_id}": {
-      "get": {
-        "description": "How far the batch has got: its guides, and what stops it.",
-        "operationId": "read_batch_admin_guide_batches__batch_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Read Batch",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/admin/search-index/rebuild": {
       "post": {
         "description": "Give the search service every guide's latest version again, as a save does. It\ndeletes nothing first, and answers at once: the log says how it went.",
@@ -2708,6 +2642,81 @@
         "summary": "Check Source Link",
         "tags": [
           "guides"
+        ]
+      }
+    },
+    "/guides/staging/batches": {
+      "get": {
+        "description": "The batches that have not expired, newest first, without their guides.",
+        "operationId": "list_batches_guides_staging_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Batches",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/guides/staging/batches/{file_id}": {
+      "get": {
+        "description": "How far the batch has got: its guides, and what stops it.",
+        "operationId": "read_batch_guides_staging_batches__file_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Batch",
+        "tags": [
+          "admin"
         ]
       }
     },
