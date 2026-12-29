@@ -38,9 +38,19 @@ async def list_batches(database: Database) -> schemas.BatchesResponse:
 
 @router.get("/{file_id}")
 async def read_batch(
-    file_id: guidance_ids.FileId, database: Database, staging: Staging
+    file_id: Annotated[
+        guidance_ids.FileId,
+        fastapi.Path(
+            description="The `fileId` of the uploaded zip file, from cdp-uploader's "
+            "status for the upload. Not the `uploadId`, nor the `fileId` of a guide in "
+            "the zip file"
+        ),
+    ],
+    database: Database,
+    staging: Staging,
 ) -> schemas.BatchResponse:
-    """How far the batch has got: its guides, and what stops it."""
+    """Read one batch of guides, which is keyed by the file id of the zip file they
+    were uploaded in."""
     batch = await store.find(database, file_id)
     if batch is None:
         raise fastapi.HTTPException(

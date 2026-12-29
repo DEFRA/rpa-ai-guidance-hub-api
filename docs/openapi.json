@@ -128,6 +128,7 @@
             "type": "string"
           },
           "fileId": {
+            "description": "The uploaded zip file's, which the batch is keyed by",
             "title": "Fileid",
             "type": "string"
           },
@@ -182,6 +183,7 @@
             "type": "string"
           },
           "fileId": {
+            "description": "The uploaded zip file's, which the batch is keyed by",
             "title": "Fileid",
             "type": "string"
           },
@@ -2674,14 +2676,16 @@
     },
     "/guides/staging/batches/{file_id}": {
       "get": {
-        "description": "How far the batch has got: its guides, and what stops it.",
+        "description": "Read one batch of guides, which is keyed by the file id of the zip file they\nwere uploaded in.",
         "operationId": "read_batch_guides_staging_batches__file_id__get",
         "parameters": [
           {
+            "description": "The `fileId` of the uploaded zip file, from cdp-uploader's status for the upload. Not the `uploadId`, nor the `fileId` of a guide in the zip file",
             "in": "path",
             "name": "file_id",
             "required": true,
             "schema": {
+              "description": "The `fileId` of the uploaded zip file, from cdp-uploader's status for the upload. Not the `uploadId`, nor the `fileId` of a guide in the zip file",
               "title": "File Id",
               "type": "string"
             }

@@ -119,7 +119,9 @@ class BatchResponse(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    file_id: guidance_ids.FileId
+    file_id: guidance_ids.FileId = pydantic.Field(
+        description="The uploaded zip file's, which the batch is keyed by"
+    )
     status: models.BatchStatus
     created_at: dt.datetime
     expires_at: dt.datetime
@@ -148,7 +150,9 @@ class BatchResponse(pydantic.BaseModel):
 class BatchSummaryResponse(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    file_id: guidance_ids.FileId
+    file_id: guidance_ids.FileId = pydantic.Field(
+        description="The uploaded zip file's, which the batch is keyed by"
+    )
     status: models.BatchStatus
     created_at: dt.datetime
     expires_at: dt.datetime

@@ -159,6 +159,7 @@ class BatchGuide:
 
 @dataclasses.dataclass(frozen=True)
 class GuideBatch:
+    # The batch's key: the id cdp-uploader gave the zip file.
     file_id: guidance_ids.FileId
     status: BatchStatus
     created_at: dt.datetime
