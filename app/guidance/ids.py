@@ -13,6 +13,11 @@ as native UUIDs, and become text only as an S3 prefix or on the wire.
 **Other services'** are taken as they are given. cdp-uploader names an upload and a
 file, and says nothing about what form those names take, so they are `str` - named,
 but not claimed to be uuids.
+
+A `FileId` names one staged document. For a document uploaded on its own it is
+cdp-uploader's; for one unpacked from a batch's zip file, which cdp-uploader names only
+as a whole, we mint it and its `UploadId`, as version 4 uuids in text. They must be
+uuids, as `service.convert` reads only a key made of two.
 """
 
 from __future__ import annotations
@@ -38,3 +43,11 @@ def new_version_id() -> VersionId:
 
 def new_section_id() -> SectionId:
     return SectionId(uuid.uuid7())
+
+
+def new_upload_id() -> UploadId:
+    return UploadId(str(uuid.uuid4()))
+
+
+def new_file_id() -> FileId:
+    return FileId(str(uuid.uuid4()))

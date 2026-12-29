@@ -10,6 +10,8 @@ from app.guide_batches import store
 from tests.fixtures import cdp_uploader, guide_bundles, word_documents
 from tests.guide_batches import batches
 
+_MINTED = ("uploadId", "fileId")
+
 
 def _named(name: str) -> dict:
     """A guide with a source link no other test's guide has."""
@@ -37,6 +39,17 @@ class TestAnImportedBatch:
             assert guide["processing"]["stage"] == "parse"
             assert guide["processing"]["status"] == "complete"
             assert guide["guideId"] is None
+
+    async def test_gives_each_guide_ids_of_its_own(self, hub):
+        content = guide_bundles.bundle(_named("First"), _named("Second"))
+
+        batch = await batches.imported(hub, content)
+
+        stored = await hub.database[store.BATCHES].find_one({"_id": batch["fileId"]})
+        minted = {guide[key] for guide in stored["guides"] for key in _MINTED}
+        assert len(minted) == 4
+        assert batch["fileId"] not in minted
+        assert {uuid.UUID(each).version for each in minted} == {4}
 
     async def test_keeps_its_staged_documents_as_long_as_the_batch(self, hub):
         batch = await batches.imported(hub, guide_bundles.bundle(_named("Claims")))

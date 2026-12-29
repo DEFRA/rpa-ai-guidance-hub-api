@@ -108,6 +108,7 @@ class BatchGuide:
 
     file: str
     upload_id: guidance_ids.UploadId
+    # Minted by the hub: cdp-uploader names only the zip file.
     file_id: guidance_ids.FileId
     version_number: str
     source_link: str
