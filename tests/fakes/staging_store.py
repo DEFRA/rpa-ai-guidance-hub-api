@@ -92,3 +92,6 @@ class InMemoryStagingStore(store.StagingStore):
 
     async def get(self, file_id: str) -> models.StagedDocument | None:
         return self.records.get(file_id)
+
+    async def get_many(self, file_ids: list[str]) -> dict[str, models.StagedDocument]:
+        return {each: self.records[each] for each in file_ids if each in self.records}

@@ -207,6 +207,11 @@ class AppConfig(pydantic_settings.BaseSettings):
         default=14400,  # 4 hours in seconds
         description="Number of seconds to retain a staged document's minimal parse while awaiting user action",
     )
+    guide_batch_retention_seconds: int = pydantic.Field(
+        default=86400,  # 24 hours in seconds
+        ge=1,
+        description="Number of seconds to retain a batch of uploaded guides, and their staged documents, while awaiting review",
+    )
     claude_sonnet_model_config: Annotated[
         BedrockModelConfig, pydantic_settings.NoDecode
     ] = pydantic.Field(..., validation_alias="CLAUDE_SONNET_MODEL_CONFIG")

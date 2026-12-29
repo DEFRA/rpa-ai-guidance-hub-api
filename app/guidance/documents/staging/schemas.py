@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 import pydantic
-from pydantic.alias_generators import to_camel
+from pydantic import alias_generators
 
 from app.guidance import ids
 from app.guidance.documents.staging import models
@@ -104,7 +104,9 @@ class UploadCallbackPayload(pydantic.BaseModel):
 
 
 class LocationResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     section_number: str
     section_heading: str
@@ -113,7 +115,9 @@ class LocationResponse(pydantic.BaseModel):
 
 
 class ProblemResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     code: problems.ProblemCode
     severity: problems.Severity
@@ -139,7 +143,9 @@ class ProblemResponse(pydantic.BaseModel):
 
 
 class ProcessingStepsResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     completed: int
     # None until the save has read the file, and so knows how many there are.
@@ -147,7 +153,9 @@ class ProcessingStepsResponse(pydantic.BaseModel):
 
 
 class ProcessingErrorResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     code: models.ProcessingErrorCode
     message: str
@@ -169,7 +177,9 @@ class ProcessingResponse(pydantic.BaseModel):
     """The stage a file is at, and how far that has got: `complete` means ready to
     submit at `parse`, and saved at `save`."""
 
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     stage: models.ProcessingStage
     status: models.ProcessingStatus
@@ -195,7 +205,9 @@ class ProcessingResponse(pydantic.BaseModel):
 
 
 class StagedDocumentResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
 
     file_id: ids.FileId
     processing: ProcessingResponse
