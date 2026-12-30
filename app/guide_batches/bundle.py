@@ -7,6 +7,7 @@ document within it: nothing is unpacked to a path the zip gives.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import pathlib
@@ -18,12 +19,19 @@ from typing import IO, TYPE_CHECKING
 from app.guide_batches import errors, manifest, models
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
 _MIB = 1024 * 1024
 
 # What reading a damaged, encrypted or unusually compressed file raises.
-_UNREADABLE = (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, OSError)
+_UNREADABLE = (
+    zipfile.BadZipFile,
+    zlib.error,
+    RuntimeError,
+    EOFError,
+    OSError,
+    UnicodeDecodeError,
+)
 
 _WORD_SUFFIX = ".docx"
 # What macOS adds to a zip, and what Word leaves beside a document that is open.
@@ -39,7 +47,8 @@ MAX_MANIFEST_BYTES = 5 * _MIB
 def _normalise_path(path: str) -> str:
     """A path as it is compared: macOS writes accents apart from their letters, and
     some Windows tools write backslashes."""
-    return unicodedata.normalize("NFC", path.replace("\\", "/")).removeprefix("./")
+    normal = unicodedata.normalize("NFC", path.replace("\\", "/"))
+    return str(pathlib.PurePosixPath(normal))
 
 
 def _is_batch_file(info: zipfile.ZipInfo) -> bool:
@@ -47,6 +56,22 @@ def _is_batch_file(info: zipfile.ZipInfo) -> bool:
     return not (
         info.is_dir() or _MAC_FOLDER in path.parts or path.name.startswith(_LOCK_FILE)
     )
+
+
+def _files_by_path(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    files = [
+        (_normalise_path(info.filename), info)
+        for info in archive.infolist()
+        if _is_batch_file(info)
+    ]
+    counts = collections.Counter(path for path, _ in files)
+    repeated = [path for path, count in counts.items() if count > 1]
+
+    if repeated:
+        message = f"In the zip file more than once: {', '.join(repeated)}"
+        raise _refused_bundle_error(message)
+
+    return dict(files)
 
 
 def _refuse_if_too_large(files: Mapping[str, zipfile.ZipInfo]) -> None:
@@ -170,10 +195,9 @@ def _sha256_of_document(document: IO[bytes]) -> str:
 
 
 def _problems_with_unlisted_documents(
-    guides: Sequence[manifest.GuideDetails],
-    documents: Mapping[str, zipfile.ZipInfo],
+    named: Collection[str], documents: Iterable[str]
 ) -> list[models.Problem]:
-    listed = {_normalise_path(guide.file) for guide in guides}
+    listed = {_normalise_path(file) for file in named}
     return [
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
@@ -181,8 +205,27 @@ def _problems_with_unlisted_documents(
             path,
         )
         for path in documents
-        if path.lower().endswith(_WORD_SUFFIX) and path not in listed
+        if _is_word_document(path) and path not in listed
     ]
+
+
+def _problems_with_documents_outside(
+    root: pathlib.PurePosixPath, files: Iterable[str]
+) -> list[models.Problem]:
+    return [
+        models.Problem(
+            models.ProblemCode.FILE_NOT_LISTED,
+            f"The document is outside the folder that {manifest.NAME} is in",
+            path,
+        )
+        for path in files
+        if _is_word_document(path)
+        and not pathlib.PurePosixPath(path).is_relative_to(root)
+    ]
+
+
+def _is_word_document(path: str) -> bool:
+    return path.lower().endswith(_WORD_SUFFIX)
 
 
 def _refused_bundle_error(
@@ -210,20 +253,19 @@ def open_bundle(file: IO[bytes]) -> Bundle:
     """
     try:
         archive = zipfile.ZipFile(file)
-    except zipfile.BadZipFile as malformed:
-        message = "The file is not a zip file"
+    except (
+        zipfile.BadZipFile,
+        NotImplementedError,
+        UnicodeDecodeError,
+    ) as malformed:
+        message = "The file is not a zip file, or is damaged"
         raise _refused_bundle_error(message) from malformed
 
-    files = {
-        _normalise_path(info.filename): info
-        for info in archive.infolist()
-        if _is_batch_file(info)
-    }
-
+    files = _files_by_path(archive)
     _refuse_if_too_large(files)
 
     root, listing = _read_manifest(archive, files)
-    guides, problems = manifest.read(listing)
+    guides, named, problems = manifest.read(listing)
     documents = {
         str(pathlib.PurePosixPath(path).relative_to(root)): info
         for path, info in files.items()
@@ -232,9 +274,9 @@ def open_bundle(file: IO[bytes]) -> Bundle:
 
     problems += _problems_in_documents(archive, guides, documents)
 
-    # A guide whose details are refused is not known, so its document would be too.
-    if not problems:
-        problems = _problems_with_unlisted_documents(guides, documents)
+    if named:
+        problems += _problems_with_unlisted_documents(named, documents)
+        problems += _problems_with_documents_outside(root, files)
 
     if problems:
         raise errors.RefusedBundleError(problems)

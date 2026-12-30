@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import unicodedata
+import zipfile
 
 import pytest
 
@@ -23,6 +24,13 @@ def _problems(content: bytes) -> list[tuple[models.ProblemCode, str | None]]:
     with pytest.raises(errors.RefusedBundleError) as refused:
         bundle.open_bundle(file)
     return [(problem.code, problem.file) for problem in refused.value.problems]
+
+
+def _with_another(content: bytes, name: str) -> bytes:
+    buffer = io.BytesIO(content)
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr(name, b"another")
+    return buffer.getvalue()
 
 
 class TestABundle:
@@ -106,6 +114,7 @@ class TestARefusedBundle:
                 ),
                 "Claims.docx": b"document",
                 "Details.docx": b"document",
+                "Forgotten.docx": b"document",
             }
         )
 
@@ -114,6 +123,7 @@ class TestARefusedBundle:
             (CODES.FILE_MISSING, "Missing.docx"),
             (CODES.INVALID_DETAILS, "Claims.docx"),
             (CODES.DUPLICATE_GUIDE, "Claims.docx"),
+            (CODES.FILE_NOT_LISTED, "Forgotten.docx"),
         ]
 
     def test_has_a_document_the_manifest_does_not_list(self):
@@ -138,7 +148,58 @@ class TestARefusedBundle:
             }
         )
 
-        assert _problems(content) == [(CODES.FILE_MISSING, "../Claims.docx")]
+        assert _problems(content) == [
+            (CODES.FILE_MISSING, "../Claims.docx"),
+            (CODES.FILE_NOT_LISTED, "Claims.docx"),
+        ]
+
+    def test_has_a_document_outside_the_manifests_folder(self):
+        content = guide_bundles.zipped(
+            {
+                "Guides/manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+                "Guides/Claims.docx": b"document",
+                "Claims.docx": b"another of the same name",
+                "Old/Forgotten.docx": b"document",
+            }
+        )
+
+        assert _problems(content) == [
+            (CODES.FILE_NOT_LISTED, "Claims.docx"),
+            (CODES.FILE_NOT_LISTED, "Old/Forgotten.docx"),
+        ]
+
+    def test_has_only_its_manifests_problem_when_that_names_no_document(self):
+        content = guide_bundles.zipped(
+            {"manifest.json": b"{", "Claims.docx": b"document"}
+        )
+
+        assert _problems(content) == [(CODES.INVALID_MANIFEST, "manifest.json")]
+
+    @pytest.mark.filterwarnings("ignore:Duplicate name")
+    @pytest.mark.parametrize(
+        "name",
+        ["Claims.docx", "./Claims.docx", ".//Claims.docx", "manifest.json"],
+    )
+    def test_has_two_files_with_one_path(self, name):
+        content = _with_another(guide_bundles.bundle(guide_bundles.guide()), name)
+
+        assert _problems(content) == [(CODES.INVALID_ZIP, None)]
+
+    def test_has_a_file_name_that_is_not_utf_8(self):
+        content = _with_another(guide_bundles.bundle(guide_bundles.guide()), "é.txt")
+        malformed = content.replace("é.txt".encode(), b"\xff\xfe.txt")
+
+        assert _problems(malformed) == [(CODES.INVALID_ZIP, None)]
+
+    def test_has_a_document_whose_own_header_is_not_utf_8(self):
+        name = "é.docx"
+        content = guide_bundles.bundle(guide_bundles.guide(name))
+        header = content.index(b"PK\x03\x04", 1)
+        malformed = content[:header] + content[header:].replace(
+            name.encode(), b"\xff\xfe.docx", 1
+        )
+
+        assert _problems(malformed) == [(CODES.FILE_UNREADABLE, name)]
 
     def test_has_a_damaged_document(self):
         document = b"a document to damage" * 10
@@ -146,11 +207,20 @@ class TestARefusedBundle:
             {"manifest.json": guide_bundles.manifest(guide_bundles.guide())}
         )
         buffer = io.BytesIO(content)
-        with bundle.zipfile.ZipFile(buffer, "a") as archive:
+        with zipfile.ZipFile(buffer, "a") as archive:
             archive.writestr("Claims.docx", document)
         damaged = buffer.getvalue().replace(document, document.swapcase())
 
         assert _problems(damaged) == [(CODES.FILE_UNREADABLE, "Claims.docx")]
+
+    def test_has_a_damaged_manifest(self):
+        listing = guide_bundles.manifest(guide_bundles.guide())
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("manifest.json", listing)
+        damaged = buffer.getvalue().replace(listing, listing.swapcase())
+
+        assert _problems(damaged) == [(CODES.INVALID_MANIFEST, None)]
 
     @pytest.mark.parametrize(
         ("limit", "value"),
