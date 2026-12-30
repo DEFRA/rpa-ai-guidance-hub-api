@@ -22,17 +22,18 @@ from app.guidance import models as guidance_models
 from app.guidance import schemas as guidance_schemas
 from app.guide_batches import models
 
-NAME = "manifest.json"
-
 _MAX_TITLE_LENGTH = 200
 _MAX_GOAL_LENGTH = 200
 _EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
 _VALUE_ERROR = "Value error, "
 
 _Text = Annotated[str, pydantic.Field(min_length=1)]
+_Chosen = Annotated[list[str], pydantic.Field(min_length=1)]
+
+NAME = "manifest.json"
 
 
-def _email(owner: str) -> str:
+def _validate_email(owner: str) -> str:
     if not _EMAIL.fullmatch(owner):
         message = "must be an email address"
         raise ValueError(message)
@@ -40,7 +41,7 @@ def _email(owner: str) -> str:
     return owner
 
 
-def _options(
+def _validate_against_reference_data(
     name: Literal["reference_schemes", "reference_systems", "reference_audiences"],
     *others: str,
 ) -> pydantic.AfterValidator:
@@ -60,7 +61,24 @@ def _options(
     return pydantic.AfterValidator(check)
 
 
-_Chosen = Annotated[list[str], pydantic.Field(min_length=1)]
+def _problems_in_guide(
+    number: int, file: object, refused: pydantic.ValidationError
+) -> list[models.Problem]:
+    return [
+        models.Problem(
+            code=models.ProblemCode.INVALID_DETAILS,
+            message=f"Guide {number}: {error['msg'].removeprefix(_VALUE_ERROR)}",
+            file=file if isinstance(file, str) else None,
+            field=str(error["loc"][0]),
+        )
+        for error in refused.errors()
+    ]
+
+
+def _manifest_problem(message: str, field: str | None = None) -> models.Problem:
+    return models.Problem(
+        models.ProblemCode.INVALID_MANIFEST, message, file=NAME, field=field
+    )
 
 
 class GuideDetails(pydantic.BaseModel):
@@ -83,13 +101,18 @@ class GuideDetails(pydantic.BaseModel):
     )
     sha256: str | None = None
     schemes: Annotated[
-        _Chosen, _options("reference_schemes", guidance_models.NOT_SCHEME_SPECIFIC)
+        _Chosen,
+        _validate_against_reference_data(
+            "reference_schemes", guidance_models.NOT_SCHEME_SPECIFIC
+        ),
     ]
-    owner: Annotated[str, pydantic.AfterValidator(_email)]
+    owner: Annotated[str, pydantic.AfterValidator(_validate_email)]
     goal: Annotated[_Text, pydantic.Field(max_length=_MAX_GOAL_LENGTH)]
     requirements: _Text
-    systems: Annotated[_Chosen, _options("reference_systems")]
-    audience: Annotated[_Chosen, _options("reference_audiences")]
+    systems: Annotated[_Chosen, _validate_against_reference_data("reference_systems")]
+    audience: Annotated[
+        _Chosen, _validate_against_reference_data("reference_audiences")
+    ]
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -111,52 +134,36 @@ def read(content: bytes) -> tuple[list[GuideDetails], list[models.Problem]]:
     try:
         manifest = json.loads(content.decode("utf-8-sig"))
     except (ValueError, RecursionError) as malformed:
-        return [], [_invalid(f"{NAME} is not valid JSON: {malformed}")]
+        return [], [_manifest_problem(f"{NAME} is not valid JSON: {malformed}")]
 
     if not isinstance(manifest, dict):
-        return [], [_invalid(f"{NAME} must be an object with a list of guides")]
+        return [], [
+            _manifest_problem(f"{NAME} must be an object with a list of guides")
+        ]
 
     defaults = manifest.get("defaults", {})
     listed = manifest.get("guides")
 
     if not isinstance(defaults, dict):
-        return [], [_invalid("defaults must be an object", field="defaults")]
+        return [], [_manifest_problem("defaults must be an object", field="defaults")]
 
     if not isinstance(listed, list) or not listed:
-        return [], [_invalid("guides must list at least one guide", field="guides")]
+        return [], [
+            _manifest_problem("guides must list at least one guide", field="guides")
+        ]
 
     guides: list[GuideDetails] = []
     problems: list[models.Problem] = []
 
     for number, given in enumerate(listed, start=1):
         if not isinstance(given, dict):
-            problems.append(_invalid(f"Guide {number} must be an object"))
+            problems.append(_manifest_problem(f"Guide {number} must be an object"))
             continue
 
         try:
             guides.append(GuideDetails.model_validate({**defaults, **given}))
         except pydantic.ValidationError as refused:
             file = given.get("file")
-            problems += _of_guide(number, file, refused)
+            problems += _problems_in_guide(number, file, refused)
 
     return guides, problems
-
-
-def _of_guide(
-    number: int, file: object, refused: pydantic.ValidationError
-) -> list[models.Problem]:
-    return [
-        models.Problem(
-            code=models.ProblemCode.INVALID_DETAILS,
-            message=f"Guide {number}: {error['msg'].removeprefix(_VALUE_ERROR)}",
-            file=file if isinstance(file, str) else None,
-            field=str(error["loc"][0]),
-        )
-        for error in refused.errors()
-    ]
-
-
-def _invalid(message: str, field: str | None = None) -> models.Problem:
-    return models.Problem(
-        models.ProblemCode.INVALID_MANIFEST, message, file=NAME, field=field
-    )

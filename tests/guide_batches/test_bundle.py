@@ -8,20 +8,20 @@ import unicodedata
 
 import pytest
 
-from app.guide_batches import bundle, models
+from app.guide_batches import bundle, errors, models
 from tests.fixtures import guide_bundles, word_documents
 
 CODES = models.ProblemCode
 
 
 def _opened(content: bytes) -> bundle.Bundle:
-    return bundle.opened(io.BytesIO(content))
+    return bundle.open_bundle(io.BytesIO(content))
 
 
 def _problems(content: bytes) -> list[tuple[models.ProblemCode, str | None]]:
     file = io.BytesIO(content)
-    with pytest.raises(bundle.RefusedBundleError) as refused:
-        bundle.opened(file)
+    with pytest.raises(errors.RefusedBundleError) as refused:
+        bundle.open_bundle(file)
     return [(problem.code, problem.file) for problem in refused.value.problems]
 
 
