@@ -99,6 +99,13 @@ def _refuse_if_too_large(files: Mapping[str, zipfile.ZipInfo]) -> None:
         raise _refused_bundle_error(message)
 
 
+def _read_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """The file's content. `ZipFile.read` would unpack all of it, however much more that
+    is than its stated size."""
+    with archive.open(info) as file:
+        return file.read(info.file_size)
+
+
 def _read_manifest(
     archive: zipfile.ZipFile, files: Mapping[str, zipfile.ZipInfo]
 ) -> tuple[pathlib.PurePosixPath, bytes]:
@@ -117,7 +124,7 @@ def _read_manifest(
         raise _refused_bundle_error(message, models.ProblemCode.INVALID_MANIFEST)
 
     try:
-        content = archive.read(files[path])
+        content = _read_file(archive, files[path])
     except _UNREADABLE as unreadable:
         message = f"{manifest.NAME} cannot be read from the zip file"
         raise _refused_bundle_error(
@@ -247,7 +254,7 @@ class Bundle:
 
     def read(self, guide: manifest.GuideDetails) -> bytes:
         """The guide's document."""
-        return self._archive.read(self._documents[_normalise_path(guide.file)])
+        return _read_file(self._archive, self._documents[_normalise_path(guide.file)])
 
 
 def open_bundle(file: IO[bytes]) -> Bundle:

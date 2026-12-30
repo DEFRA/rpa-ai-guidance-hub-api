@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import io
 import struct
+import tracemalloc
 import unicodedata
 import zipfile
+import zlib
 
 import pytest
 
@@ -14,6 +16,13 @@ from app.guide_batches import bundle, errors, models
 from tests.fixtures import guide_bundles, word_documents
 
 CODES = models.ProblemCode
+MIB = 1024 * 1024
+METHODS = [
+    zipfile.ZIP_DEFLATED,
+    zipfile.ZIP_BZIP2,
+    zipfile.ZIP_LZMA,
+    zipfile.ZIP_ZSTANDARD,
+]
 
 
 def _opened(content: bytes) -> bundle.Bundle:
@@ -52,6 +61,33 @@ def _with_damaged_data(name: str, method: int) -> bytes:
     for place in range(start + 9, start + info.compress_size):
         content[place] ^= 0xFF
     return bytes(content)
+
+
+def _understated(name: str, stated: bytes, method: int) -> bytes:
+    """A bundle whose file `name` unpacks to `stated` and 64MB more, but gives the size
+    and checksum of `stated` alone."""
+    files = {
+        "manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+        "Claims.docx": b"document",
+    }
+    files[name] = stated + bytes(64 * MIB)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data, method if path == name else None)
+
+    content = bytearray(buffer.getvalue())
+    entry = content.rindex(name.encode()) - 46
+    struct.pack_into("<L", content, entry + 16, zlib.crc32(stated))
+    struct.pack_into("<L", content, entry + 24, len(stated))
+    return bytes(content)
+
+
+@pytest.fixture
+def traced_memory():
+    tracemalloc.start()
+    yield
+    tracemalloc.stop()
 
 
 class TestABundle:
@@ -105,6 +141,22 @@ class TestABundle:
         )
 
         assert len(opened.guides) == 1
+
+    @pytest.mark.usefixtures("traced_memory")
+    @pytest.mark.parametrize("method", METHODS)
+    @pytest.mark.parametrize("name", ["manifest.json", "Claims.docx"])
+    def test_unpacks_no_more_of_a_file_than_its_stated_size(self, name, method):
+        listing = guide_bundles.manifest(guide_bundles.guide())
+        stated = listing if name == "manifest.json" else b"document"
+        content = _understated(name, stated, method)
+        tracemalloc.reset_peak()
+
+        opened = _opened(content)
+        document = opened.read(opened.guides[0])
+
+        _, peak = tracemalloc.get_traced_memory()
+        assert document == b"document"
+        assert peak < 32 * MIB
 
 
 class TestARefusedBundle:
@@ -234,15 +286,7 @@ class TestARefusedBundle:
 
         assert _problems(damaged) == [(CODES.FILE_UNREADABLE, "Claims.docx")]
 
-    @pytest.mark.parametrize(
-        "method",
-        [
-            zipfile.ZIP_DEFLATED,
-            zipfile.ZIP_BZIP2,
-            zipfile.ZIP_LZMA,
-            zipfile.ZIP_ZSTANDARD,
-        ],
-    )
+    @pytest.mark.parametrize("method", METHODS)
     def test_has_damaged_data_however_it_is_compressed(self, method):
         document = _with_damaged_data("Claims.docx", method)
         listing = _with_damaged_data("manifest.json", method)
