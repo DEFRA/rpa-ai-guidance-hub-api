@@ -10,16 +10,18 @@ from __future__ import annotations
 import collections
 import dataclasses
 import hashlib
+import lzma
 import pathlib
 import unicodedata
 import zipfile
 import zlib
+from compression import zstd
 from typing import IO, TYPE_CHECKING
 
 from app.guide_batches import errors, manifest, models
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
 _MIB = 1024 * 1024
 
@@ -27,10 +29,13 @@ _MIB = 1024 * 1024
 _UNREADABLE = (
     zipfile.BadZipFile,
     zlib.error,
+    lzma.LZMAError,
+    zstd.ZstdError,
     RuntimeError,
     EOFError,
     OSError,
-    UnicodeDecodeError,
+    # A file name that is not UTF-8, or a place in the zip that cannot be.
+    ValueError,
 )
 
 _WORD_SUFFIX = ".docx"
@@ -124,27 +129,27 @@ def _read_manifest(
 
 def _problems_in_documents(
     archive: zipfile.ZipFile,
-    guides: Sequence[manifest.GuideDetails],
+    named: Sequence[manifest.NamedDocument],
     documents: Mapping[str, zipfile.ZipInfo],
 ) -> list[models.Problem]:
     problems = []
     seen: set[str] = set()
 
-    for guide in guides:
-        path = _normalise_path(guide.file)
+    for document in named:
+        path = _normalise_path(document.file)
 
         if path in seen:
             problems.append(
                 models.Problem(
                     models.ProblemCode.DUPLICATE_GUIDE,
                     "More than one guide has this document",
-                    guide.file,
+                    manifest.shorten(document.file),
                 )
             )
             continue
 
         seen.add(path)
-        problem = _problem_in_document(archive, guide, documents.get(path))
+        problem = _problem_in_document(archive, document, documents.get(path))
 
         if problem is not None:
             problems.append(problem)
@@ -154,14 +159,14 @@ def _problems_in_documents(
 
 def _problem_in_document(
     archive: zipfile.ZipFile,
-    guide: manifest.GuideDetails,
+    named: manifest.NamedDocument,
     info: zipfile.ZipInfo | None,
 ) -> models.Problem | None:
     if info is None:
         return models.Problem(
             models.ProblemCode.FILE_MISSING,
             "The document is not in the zip file",
-            guide.file,
+            manifest.shorten(named.file),
         )
 
     try:
@@ -172,14 +177,14 @@ def _problem_in_document(
             models.ProblemCode.FILE_UNREADABLE,
             "The document cannot be read from the zip file: it is damaged or has a "
             "password",
-            guide.file,
+            manifest.shorten(named.file),
         )
 
-    if guide.sha256 is not None and guide.sha256.lower() != digest:
+    if named.sha256 is not None and named.sha256.lower() != digest:
         return models.Problem(
             models.ProblemCode.INVALID_DETAILS,
             "The document has changed since the manifest was made",
-            guide.file,
+            manifest.shorten(named.file),
             "sha256",
         )
 
@@ -195,9 +200,9 @@ def _sha256_of_document(document: IO[bytes]) -> str:
 
 
 def _problems_with_unlisted_documents(
-    named: Collection[str], documents: Iterable[str]
+    named: Iterable[manifest.NamedDocument], documents: Iterable[str]
 ) -> list[models.Problem]:
-    listed = {_normalise_path(file) for file in named}
+    listed = {_normalise_path(document.file) for document in named}
     return [
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
@@ -272,7 +277,7 @@ def open_bundle(file: IO[bytes]) -> Bundle:
         if pathlib.PurePosixPath(path).is_relative_to(root)
     }
 
-    problems += _problems_in_documents(archive, guides, documents)
+    problems += _problems_in_documents(archive, named, documents)
 
     if named:
         problems += _problems_with_unlisted_documents(named, documents)

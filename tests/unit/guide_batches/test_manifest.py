@@ -142,7 +142,27 @@ class TestAManifest:
         guides, named, _ = manifest.read(content)
 
         assert [guide.file for guide in guides] == ["Kept.docx"]
-        assert named == {"Kept.docx", "Refused.docx"}
+        assert named == [
+            manifest.NamedDocument("Kept.docx"),
+            manifest.NamedDocument("Refused.docx"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("given", "kept"), [(f" {'aB' * 32} ", "aB" * 32), ("not a hash", None)]
+    )
+    def test_gives_a_refused_guides_hash_only_if_it_is_one(self, given, kept):
+        content = guide_bundles.manifest(guide_bundles.guide(owner="", sha256=given))
+
+        _, named, _ = manifest.read(content)
+
+        assert named == [manifest.NamedDocument("Claims.docx", kept)]
+
+    def test_names_no_document_where_a_guide_gives_none(self):
+        content = guide_bundles.manifest({"file": 1}, {"file": " "}, {})
+
+        _, named, _ = manifest.read(content)
+
+        assert named == []
 
     def test_of_too_many_guides_is_one_problem(self):
         content = json.dumps({"guides": [{}] * (manifest.MAX_GUIDES + 1)}).encode()
@@ -221,4 +241,4 @@ class TestTheProblemsOfAManifest:
 
         assert len(problems) == manifest.MAX_PROBLEMS + 1
         assert problems[-1].code is models.ProblemCode.INVALID_MANIFEST
-        assert named == {"One.docx", "Two.docx"}
+        assert [document.file for document in named] == ["One.docx", "Two.docx"]

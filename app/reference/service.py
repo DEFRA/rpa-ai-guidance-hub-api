@@ -5,13 +5,13 @@ from typing import Literal
 
 from app import config
 
-type Detail = Literal["schemes", "systems", "audience", "guidanceType"]
+type ReferenceType = Literal["schemes", "systems", "audience", "guidanceType"]
 
 
-def options(detail: Detail) -> list[dict[str, str]]:
+def options(reference_type: ReferenceType) -> list[dict[str, str]]:
     reference = config.get_config()
 
-    match detail:
+    match reference_type:
         case "schemes":
             return reference.reference_schemes
         case "systems":
@@ -22,10 +22,10 @@ def options(detail: Detail) -> list[dict[str, str]]:
             return reference.reference_guidance_types
 
 
-def labels(detail: Detail) -> list[str]:
-    return [option["label"] for option in options(detail)]
+def labels(reference_type: ReferenceType) -> list[str]:
+    return [option["label"] for option in options(reference_type)]
 
 
-def unknown_values(detail: Detail, values: Iterable[str]) -> list[str]:
-    allowed = set(labels(detail))
+def unknown_values(reference_type: ReferenceType, values: Iterable[str]) -> list[str]:
+    allowed = set(labels(reference_type))
     return [value for value in values if value not in allowed]

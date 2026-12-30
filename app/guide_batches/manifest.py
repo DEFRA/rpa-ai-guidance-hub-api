@@ -10,6 +10,7 @@ metadata uninterpreted.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from typing import Annotated, Any, TypedDict
@@ -33,6 +34,7 @@ _MAX_VERSION_NUMBER_LENGTH = 20
 _MAX_CHOSEN = 100
 _MAX_SHOWN_LENGTH = 200
 _EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
+_SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 _VALUE_ERROR = "Value error, "
 
 NAME = "manifest.json"
@@ -40,7 +42,8 @@ MAX_GUIDES = 100
 MAX_PROBLEMS = 1000
 
 
-def _shorten(text: str) -> str:
+def shorten(text: str) -> str:
+    """`text` as a problem shows it."""
     if len(text) <= _MAX_SHOWN_LENGTH:
         return text
 
@@ -55,21 +58,29 @@ def _validate_email(owner: str) -> str:
     return owner
 
 
+def _validate_sha256(digest: str) -> str:
+    if not _SHA256.fullmatch(digest):
+        message = "must be a SHA-256 hash, as 64 hexadecimal digits"
+        raise ValueError(message)
+
+    return digest
+
+
 def _validate_against_reference_data(
-    detail: reference_service.Detail, *others: str
+    reference_type: reference_service.ReferenceType, *others: str
 ) -> pydantic.AfterValidator:
     """Refuse a value that the reference data does not have, or that is repeated."""
 
     def check(chosen: list[str]) -> list[str]:
         unknown = [
             value
-            for value in reference_service.unknown_values(detail, chosen)
+            for value in reference_service.unknown_values(reference_type, chosen)
             if value not in others
         ]
 
         if unknown:
-            allowed = [*reference_service.labels(detail), *others]
-            given = _shorten(", ".join(unknown))
+            allowed = [*reference_service.labels(reference_type), *others]
+            given = shorten(", ".join(unknown))
             message = f"{given} is not one of: {', '.join(allowed)}"
             raise ValueError(message)
 
@@ -152,7 +163,7 @@ class GuideDetails(pydantic.BaseModel):
     guide_id: guidance_ids.DocumentId | None = pydantic.Field(
         default=None, alias="guideId"
     )
-    sha256: Annotated[str, pydantic.Field(pattern=r"^[0-9a-fA-F]{64}$")] | None = None
+    sha256: Annotated[str, pydantic.AfterValidator(_validate_sha256)] | None = None
     schemes: _Schemes
     owner: _Owner
     goal: _Goal
@@ -175,12 +186,20 @@ class GuideDetails(pydantic.BaseModel):
         return guidance_models.details_as_now(details)
 
 
+@dataclasses.dataclass(frozen=True)
+class NamedDocument:
+    """A document the manifest names, whether or not its guide's details are valid."""
+
+    file: str
+    sha256: str | None = None
+
+
 def _message(error: pydantic_core.ErrorDetails) -> str:
     return error["msg"].removeprefix(_VALUE_ERROR)
 
 
 def _field(error: pydantic_core.ErrorDetails) -> str | None:
-    return _shorten(str(error["loc"][0])) if error["loc"] else None
+    return shorten(str(error["loc"][0])) if error["loc"] else None
 
 
 def _check_defaults(
@@ -213,7 +232,7 @@ def _problems_in_guide(
         models.Problem(
             code=models.ProblemCode.INVALID_DETAILS,
             message=f"Guide {number}: {_message(error)}",
-            file=_shorten(file) if isinstance(file, str) else None,
+            file=shorten(file) if isinstance(file, str) else None,
             field=_field(error),
         )
         for error in invalid.errors()
@@ -251,20 +270,35 @@ def _limited(problems: list[models.Problem]) -> list[models.Problem]:
     return [*problems[:MAX_PROBLEMS], _manifest_problem(message)]
 
 
-def _named_files(listed: list[Any]) -> set[str]:
-    files = (given.get("file") for given in listed if isinstance(given, dict))
-    return {file.strip() for file in files if isinstance(file, str) and file.strip()}
+def _named_document(given: Any) -> NamedDocument | None:
+    if not isinstance(given, dict):
+        return None
+
+    file = given.get("file")
+    if not isinstance(file, str) or not file.strip():
+        return None
+
+    digest = given.get("sha256")
+    if not isinstance(digest, str) or not _SHA256.fullmatch(digest.strip()):
+        return NamedDocument(file.strip())
+
+    return NamedDocument(file.strip(), digest.strip())
+
+
+def _named_documents(listed: list[Any]) -> list[NamedDocument]:
+    documents = (_named_document(given) for given in listed)
+    return [document for document in documents if document is not None]
 
 
 def read(
     content: bytes,
-) -> tuple[list[GuideDetails], set[str], list[models.Problem]]:
+) -> tuple[list[GuideDetails], list[NamedDocument], list[models.Problem]]:
     """The guides the manifest lists, every document it names, and what is wrong with
     it, up to `MAX_PROBLEMS`."""
     try:
         given = json.loads(content.decode("utf-8-sig"))
     except (ValueError, RecursionError) as malformed:
-        return [], set(), [_manifest_problem(f"{NAME} is not valid JSON: {malformed}")]
+        return [], [], [_manifest_problem(f"{NAME} is not valid JSON: {malformed}")]
 
     try:
         manifest = _Manifest.model_validate(given)
@@ -273,7 +307,7 @@ def read(
             _manifest_problem(_message(error), _field(error))
             for error in invalid.errors()
         ]
-        return [], set(), _limited(problems)
+        return [], [], _limited(problems)
 
     guides, problems = _check_guides(manifest.defaults, manifest.guides)
-    return guides, _named_files(manifest.guides), problems
+    return guides, _named_documents(manifest.guides), problems

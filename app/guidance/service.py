@@ -210,7 +210,7 @@ COUNTED_FILTERS = ("scheme", "system", "audience")
 _COUNTING_NONE = ("schemes",)
 
 
-_FILTER_KEYS: dict[str, reference_service.Detail] = {
+_FILTER_KEYS: dict[str, reference_service.ReferenceType] = {
     "scheme": "schemes",
     "system": "systems",
     "audience": "audience",

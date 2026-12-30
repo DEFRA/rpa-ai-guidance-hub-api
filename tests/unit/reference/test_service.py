@@ -9,7 +9,7 @@ from app.reference import service
 
 class TestReferenceData:
     @pytest.mark.parametrize(
-        ("detail", "label"),
+        ("reference_type", "label"),
         [
             ("schemes", "Countryside Stewardship"),
             ("systems", "CRM"),
@@ -17,8 +17,8 @@ class TestReferenceData:
             ("guidanceType", "Process guide"),
         ],
     )
-    def test_has_the_labels_of_each_detail(self, detail, label):
-        assert label in service.labels(detail)
+    def test_has_the_labels_of_each_type(self, reference_type, label):
+        assert label in service.labels(reference_type)
 
     def test_gives_unknown_values_in_their_order(self):
         values = ["Second unknown", "CRM", "First unknown"]

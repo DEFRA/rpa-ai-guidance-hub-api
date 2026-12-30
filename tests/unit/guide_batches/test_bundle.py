@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import struct
 import unicodedata
 import zipfile
 
@@ -31,6 +32,26 @@ def _with_another(content: bytes, name: str) -> bytes:
     with zipfile.ZipFile(buffer, "a") as archive:
         archive.writestr(name, b"another")
     return buffer.getvalue()
+
+
+def _with_damaged_data(name: str, method: int) -> bytes:
+    """A bundle whose file `name` is compressed by `method`, then damaged."""
+    files = {
+        "manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+        "Claims.docx": b"a document to damage" * 10,
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data, method if path == name else None)
+        info = archive.getinfo(name)
+
+    content = bytearray(buffer.getvalue())
+    start = content.index(name.encode(), info.header_offset) + len(name)
+    # LZMA's own header is 9 bytes: damage what follows it.
+    for place in range(start + 9, start + info.compress_size):
+        content[place] ^= 0xFF
+    return bytes(content)
 
 
 class TestABundle:
@@ -212,6 +233,59 @@ class TestARefusedBundle:
         damaged = buffer.getvalue().replace(document, document.swapcase())
 
         assert _problems(damaged) == [(CODES.FILE_UNREADABLE, "Claims.docx")]
+
+    @pytest.mark.parametrize(
+        "method",
+        [
+            zipfile.ZIP_DEFLATED,
+            zipfile.ZIP_BZIP2,
+            zipfile.ZIP_LZMA,
+            zipfile.ZIP_ZSTANDARD,
+        ],
+    )
+    def test_has_damaged_data_however_it_is_compressed(self, method):
+        document = _with_damaged_data("Claims.docx", method)
+        listing = _with_damaged_data("manifest.json", method)
+
+        assert _problems(document) == [(CODES.FILE_UNREADABLE, "Claims.docx")]
+        assert _problems(listing) == [(CODES.INVALID_MANIFEST, None)]
+
+    def test_puts_its_files_before_its_own_start(self):
+        content = bytearray(guide_bundles.bundle(guide_bundles.guide()))
+        field = content.rindex(b"PK\x05\x06") + 16
+        [offset] = struct.unpack_from("<L", content, field)
+        struct.pack_into("<L", content, field, offset + 40)
+
+        assert _problems(bytes(content)) == [(CODES.INVALID_MANIFEST, None)]
+
+    def test_says_what_is_wrong_with_the_documents_of_refused_guides(self):
+        content = guide_bundles.zipped(
+            {
+                "manifest.json": guide_bundles.manifest(
+                    guide_bundles.guide("Missing.docx", owner=""),
+                    guide_bundles.guide("Claims.docx", owner="", sha256="0" * 64),
+                    guide_bundles.guide("Claims.docx"),
+                ),
+                "Claims.docx": b"document",
+            }
+        )
+
+        assert _problems(content) == [
+            (CODES.INVALID_DETAILS, "Missing.docx"),
+            (CODES.INVALID_DETAILS, "Claims.docx"),
+            (CODES.FILE_MISSING, "Missing.docx"),
+            (CODES.INVALID_DETAILS, "Claims.docx"),
+            (CODES.DUPLICATE_GUIDE, "Claims.docx"),
+        ]
+
+    def test_shortens_a_long_file_name_in_its_problems(self):
+        listing = guide_bundles.manifest(guide_bundles.guide(f"{'x' * 1000}.docx"))
+        content = guide_bundles.zipped({"manifest.json": listing})
+
+        assert _problems(content) == [
+            (CODES.INVALID_DETAILS, f"{'x' * 199}…"),
+            (CODES.FILE_MISSING, f"{'x' * 199}…"),
+        ]
 
     def test_has_a_damaged_manifest(self):
         listing = guide_bundles.manifest(guide_bundles.guide())
