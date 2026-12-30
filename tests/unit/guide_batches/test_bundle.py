@@ -163,6 +163,12 @@ class TestARefusedBundle:
     def test_is_not_a_zip(self):
         assert _problems(b"not a zip") == [(CODES.INVALID_ZIP, None)]
 
+    def test_lists_too_much_to_be_opened(self, monkeypatch):
+        content = guide_bundles.zipped({"x" * 60_000 + str(n): b"" for n in range(90)})
+        monkeypatch.delattr(zipfile, "ZipFile")
+
+        assert _problems(content) == [(CODES.INVALID_ZIP, None)]
+
     def test_has_no_manifest(self):
         content = guide_bundles.zipped({"Claims.docx": b"document"})
 

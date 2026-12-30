@@ -45,6 +45,7 @@ _LOCK_FILE = "~$"
 
 MAX_ZIP_BYTES = 1024 * _MIB
 MAX_FILES = 500
+MAX_DIRECTORY_BYTES = 5 * _MIB
 MAX_FILE_BYTES = 100 * _MIB
 MAX_UNPACKED_BYTES = 1024 * _MIB
 MAX_MANIFEST_BYTES = 5 * _MIB
@@ -269,6 +270,16 @@ def refuse_if_zip_too_large(size: int) -> None:
         raise _refused_bundle_error(message)
 
 
+def _refuse_if_directory_too_large(file: IO[bytes]) -> None:
+    """Refuse before `ZipFile` reads the list of files, all of which it keeps in memory.
+    The size is found as `ZipFile` finds it, so that it reads no more than this allows."""
+    end = zipfile._EndRecData(file)  # type: ignore[attr-defined]  # noqa: SLF001
+
+    if end and end[zipfile._ECD_SIZE] > MAX_DIRECTORY_BYTES:  # type: ignore[attr-defined]  # noqa: SLF001
+        message = "The zip file lists too many files, or their names are too long"
+        raise _refused_bundle_error(message)
+
+
 def open_bundle(file: IO[bytes]) -> Bundle:
     """The batch in `file`, once its manifest and every document have been checked.
 
@@ -276,6 +287,7 @@ def open_bundle(file: IO[bytes]) -> Bundle:
         errors.RefusedBundleError: if anything is wrong with it.
     """
     try:
+        _refuse_if_directory_too_large(file)
         archive = zipfile.ZipFile(file)
     except (
         zipfile.BadZipFile,
