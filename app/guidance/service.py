@@ -551,7 +551,7 @@ class SavingService:
         # An uploaded file is keyed by the upload it belongs to, so a file id paired
         # with another upload's id is a mistake, and would record this file against the
         # wrong upload.
-        if not staged.path.startswith(f"{source.upload_id}/"):
+        if staged.upload_id != source.upload_id:
             message = f"File {source.file_id} is not part of upload {source.upload_id}"
             raise errors.NotInUploadError(message)
 

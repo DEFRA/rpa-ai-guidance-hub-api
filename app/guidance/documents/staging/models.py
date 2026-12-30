@@ -185,6 +185,17 @@ class StagedDocument:
     # The zip file of the batch it was uploaded in, if not uploaded on its own.
     batch_id: ids.FileId | None = None
 
+    @property
+    def upload_id(self) -> ids.UploadId | None:
+        """The upload the file belongs to, which its path names as
+        `<upload id>/<file id>`. None for a path that is not this file's."""
+        upload_id, _, file_id = self.path.rpartition("/")
+
+        if file_id != self.file_id:
+            return None
+
+        return ids.UploadId(upload_id)
+
     def to_document(self) -> dict[str, Any]:
         return {
             "_id": self.file_id,
