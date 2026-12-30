@@ -189,9 +189,9 @@ class StagedDocument:
     def upload_id(self) -> ids.UploadId | None:
         """The upload the file belongs to, which its path names as
         `<upload id>/<file id>`. None for a path that is not this file's."""
-        upload_id, _, file_id = self.path.rpartition("/")
+        upload_id, _, file_id = self.path.partition("/")
 
-        if file_id != self.file_id:
+        if not upload_id or file_id != self.file_id:
             return None
 
         return ids.UploadId(upload_id)
