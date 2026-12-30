@@ -8,8 +8,8 @@ claimed and tracked independently.
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import replace
-from datetime import UTC, datetime
 
 from app.guidance.documents.staging import models, store
 from app.guidance.parsing import errors
@@ -21,7 +21,14 @@ class InMemoryStagingStore(store.StagingStore):
     def __init__(self) -> None:
         self.records: dict[str, models.StagedDocument] = {}
 
-    async def claim(self, file_id: str, path: str) -> bool:
+    async def claim(
+        self,
+        file_id: str,
+        path: str,
+        *,
+        batch_id: str | None = None,
+        expires_at: dt.datetime | None = None,  # noqa: ARG002 - nothing here expires
+    ) -> bool:
         existing = self.records.get(file_id)
 
         if (
@@ -30,7 +37,7 @@ class InMemoryStagingStore(store.StagingStore):
         ):
             return False
 
-        now = datetime.now(UTC)
+        now = dt.datetime.now(dt.UTC)
         if existing is None:
             existing = models.StagedDocument(
                 file_id=file_id,
@@ -41,6 +48,7 @@ class InMemoryStagingStore(store.StagingStore):
                 path=path,
                 created_at=now,
                 updated_at=now,
+                batch_id=batch_id,
             )
 
         self.records[file_id] = replace(
@@ -66,7 +74,7 @@ class InMemoryStagingStore(store.StagingStore):
             version=info.version,
             last_modified=info.last_modified,
             document_id_link=info.document_id_link,
-            updated_at=datetime.now(UTC),
+            updated_at=dt.datetime.now(dt.UTC),
         )
 
     async def mark_failed(
@@ -87,7 +95,7 @@ class InMemoryStagingStore(store.StagingStore):
                     problems=problems,
                 ),
             ),
-            updated_at=datetime.now(UTC),
+            updated_at=dt.datetime.now(dt.UTC),
         )
 
     async def get(self, file_id: str) -> models.StagedDocument | None:

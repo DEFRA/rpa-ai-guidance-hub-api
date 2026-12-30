@@ -43,7 +43,9 @@ _WORD_SUFFIX = ".docx"
 _MAC_FOLDER = "__MACOSX"
 _LOCK_FILE = "~$"
 
+MAX_ZIP_BYTES = 1024 * _MIB
 MAX_FILES = 500
+MAX_DIRECTORY_BYTES = 5 * _MIB
 MAX_FILE_BYTES = 100 * _MIB
 MAX_UNPACKED_BYTES = 1024 * _MIB
 MAX_MANIFEST_BYTES = 5 * _MIB
@@ -73,7 +75,9 @@ def _files_by_path(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     repeated = [path for path, count in counts.items() if count > 1]
 
     if repeated:
-        message = f"In the zip file more than once: {', '.join(repeated)}"
+        message = (
+            f"In the zip file more than once: {manifest.shorten(', '.join(repeated))}"
+        )
         raise _refused_bundle_error(message)
 
     return dict(files)
@@ -91,7 +95,8 @@ def _refuse_if_too_large(files: Mapping[str, zipfile.ZipInfo]) -> None:
     ]
 
     if too_large:
-        message = f"Larger than {MAX_FILE_BYTES // _MIB}MB: {', '.join(too_large)}"
+        paths = manifest.shorten(", ".join(too_large))
+        message = f"Larger than {MAX_FILE_BYTES // _MIB}MB: {paths}"
         raise _refused_bundle_error(message)
 
     if sum(info.file_size for info in files.values()) > MAX_UNPACKED_BYTES:
@@ -214,7 +219,7 @@ def _problems_with_unlisted_documents(
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
             f"The document is in the zip file but not in {manifest.NAME}",
-            path,
+            manifest.shorten(path),
         )
         for path in documents
         if _is_word_document(path) and path not in listed
@@ -228,7 +233,7 @@ def _problems_with_documents_outside(
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
             f"The document is outside the folder that {manifest.NAME} is in",
-            path,
+            manifest.shorten(path),
         )
         for path in files
         if _is_word_document(path)
@@ -257,6 +262,27 @@ class Bundle:
         return _read_file(self._archive, self._documents[_normalise_path(guide.file)])
 
 
+def refuse_if_zip_too_large(size: int) -> None:
+    """Refuse a zip file by its size, before it is downloaded.
+
+    Raises:
+        errors.RefusedBundleError: if it is larger than `MAX_ZIP_BYTES`.
+    """
+    if size > MAX_ZIP_BYTES:
+        message = f"The zip file is larger than {MAX_ZIP_BYTES // _MIB}MB"
+        raise _refused_bundle_error(message)
+
+
+def _refuse_if_directory_too_large(file: IO[bytes]) -> None:
+    """Refuse before `ZipFile` reads the list of files, all of which it keeps in memory.
+    The size is found as `ZipFile` finds it, so that it reads no more than this allows."""
+    end = zipfile._EndRecData(file)  # type: ignore[attr-defined]  # noqa: SLF001
+
+    if end and end[zipfile._ECD_SIZE] > MAX_DIRECTORY_BYTES:  # type: ignore[attr-defined]  # noqa: SLF001
+        message = "The zip file lists too many files, or their names are too long"
+        raise _refused_bundle_error(message)
+
+
 def open_bundle(file: IO[bytes]) -> Bundle:
     """The batch in `file`, once its manifest and every document have been checked.
 
@@ -264,6 +290,7 @@ def open_bundle(file: IO[bytes]) -> Bundle:
         errors.RefusedBundleError: if anything is wrong with it.
     """
     try:
+        _refuse_if_directory_too_large(file)
         archive = zipfile.ZipFile(file)
     except (
         zipfile.BadZipFile,

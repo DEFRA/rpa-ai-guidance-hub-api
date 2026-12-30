@@ -96,6 +96,7 @@ _REFUSED: dict[type[errors.SaveRefusedError], int] = {
     errors.NoSuchGuideError: fastapi.status.HTTP_404_NOT_FOUND,
     errors.NotStagedError: fastapi.status.HTTP_404_NOT_FOUND,
     errors.NotInUploadError: fastapi.status.HTTP_400_BAD_REQUEST,
+    errors.NotInBatchError: fastapi.status.HTTP_409_CONFLICT,
     errors.NotParsedError: fastapi.status.HTTP_409_CONFLICT,
     errors.ReservedElsewhereError: fastapi.status.HTTP_409_CONFLICT,
     errors.ReplacedVersionError: fastapi.status.HTTP_409_CONFLICT,
@@ -152,7 +153,7 @@ async def _started(
         },
         fastapi.status.HTTP_409_CONFLICT: {
             "description": "The file has not parsed, or is being made into a version "
-            "of a guide there is already",
+            "of a guide there is already, or is part of a batch",
         },
         fastapi.status.HTTP_503_SERVICE_UNAVAILABLE: {
             "description": "The conversion could not be started; try again",
@@ -201,7 +202,8 @@ async def create_document(
         },
         fastapi.status.HTTP_409_CONFLICT: {
             "description": "The file has not parsed, or is being made into another "
-            "document, or the version it replaces is not the latest any more: then "
+            "document, or is part of a batch, or the version it replaces is not the "
+            "latest any more: then "
             "`detail.latestVersionId` names the latest",
         },
         fastapi.status.HTTP_503_SERVICE_UNAVAILABLE: {

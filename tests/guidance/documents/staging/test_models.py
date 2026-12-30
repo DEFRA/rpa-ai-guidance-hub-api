@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 
 import pytest
@@ -16,6 +17,8 @@ UNSUPPORTED_EMF = problems.Problem(
     ),
     details={"format": "emf", "count": 3},
 )
+
+BATCH = uuid.UUID("0199b8a2-4c1e-7b3a-9d2f-6a1e3c5b7d90")
 
 
 class TestStagedDocument:
@@ -36,6 +39,7 @@ class TestStagedDocument:
             version="1.0.0",
             last_modified=last_modified,
             document_id_link="https://example.sharepoint.com/_layouts/15/DocIdRedir.aspx?ID=A-1",
+            batch_id=BATCH,
         )
 
         doc = staged_document.to_document()
@@ -60,6 +64,7 @@ class TestStagedDocument:
             "document_id": None,
             "version_id": None,
             "promoted_at": None,
+            "batch_id": BATCH,
         }
 
         reconstituted = models.StagedDocument.from_document(doc)

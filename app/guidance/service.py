@@ -48,10 +48,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# What cdp-uploader names an object it has delivered: the upload it belonged to and
-# the file within it, both uuids. Matched before anything is read, because a key is
-# supplied by a caller and a store reads whatever key it is given.
-_UPLOADER_KEY = re.compile(
+# What an uploaded document's object is named, by cdp-uploader or by a batch's import:
+# the upload it belonged to and the file within it, both uuids. Matched before anything
+# is read, because a key is supplied by a caller and a store reads whatever key it is
+# given.
+_UPLOAD_KEY = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -177,7 +178,7 @@ def convert(
 
 
 def _refuse_anything_but_an_upload(source_url: str, expected: str) -> None:
-    """Refuse a source location that is not one cdp-uploader wrote.
+    """Refuse a source location that is not an uploaded document's.
 
     The URL comes from a caller and the store reads whatever it is given, so without
     this the endpoint reads any object the service's credentials can reach. All three
@@ -197,8 +198,8 @@ def _refuse_anything_but_an_upload(source_url: str, expected: str) -> None:
         )
         raise SourceRefusedError(message)
 
-    if not _UPLOADER_KEY.match(parsed.path.lstrip("/")):
-        message = f"{parsed.path!r} is not the shape of a key cdp-uploader writes"
+    if not _UPLOAD_KEY.match(parsed.path.lstrip("/")):
+        message = f"{parsed.path!r} is not the shape of an uploaded document's key"
         raise SourceRefusedError(message)
 
 
@@ -400,8 +401,11 @@ class SavingService:
         self._staging = staging
         self._submitter = submitter
 
-    async def save_guide(self, new: schemas.NewDocument) -> Saving | Saved:
-        """Start saving an upload as a guide of its own.
+    async def save_guide(
+        self, new: schemas.NewDocument, *, batch_id: ids.FileId | None = None
+    ) -> Saving | Saved:
+        """Start saving an upload as a guide of its own. A file of a batch is saved only
+        from that batch, `batch_id`.
 
         A file whose ids are reserved for a new version of a guide there is already is
         refused: saving it as a new guide would make a live version of that one.
@@ -412,9 +416,11 @@ class SavingService:
         already = await records.find_by_upload(self._database, new.source.upload_id)
 
         if already is not None:
-            return await self._save_guide_again(already, new)
+            return await self._save_guide_again(already, new, batch_id)
 
-        staged, document_id, version_id = await self._reserved(new.source)
+        staged, document_id, version_id = await self._reserved(
+            new.source, batch_id=batch_id
+        )
 
         if await self._of_another_upload(document_id, new.source.upload_id):
             message = (
@@ -427,10 +433,15 @@ class SavingService:
         return await self._start(staged, _job(new, staged, document_id, version_id))
 
     async def save_version(
-        self, document_id: ids.DocumentId, new: schemas.NewVersion
+        self,
+        document_id: ids.DocumentId,
+        new: schemas.NewVersion,
+        *,
+        batch_id: ids.FileId | None = None,
     ) -> Saving | Saved:
         """Start saving an upload as a new version of `document_id`, in place of the
-        version `new` says it replaces.
+        version `new` says it replaces. A file of a batch is saved only from that batch,
+        `batch_id`.
 
         The upload's ids are reserved under the guide's own id, so the file's staging
         record names the guide it is saved into.
@@ -451,29 +462,41 @@ class SavingService:
                 document_id, new.replaces_version_id, new.source.upload_id
             )
 
-            return await self._start_version(document_id, new)
+            return await self._start_version(document_id, new, batch_id)
 
         if await self._finished(saved_from):
             return Saved(document_id)
 
-        return await self._start_version(document_id, _from_file(new, saved_from))
+        return await self._start_version(
+            document_id, _from_file(new, saved_from), batch_id
+        )
 
     async def _save_guide_again(
-        self, already: models.Document, new: schemas.NewDocument
+        self,
+        already: models.Document,
+        new: schemas.NewDocument,
+        batch_id: ids.FileId | None,
     ) -> Saving | Saved:
         """Finish the save of an upload whose document is there already."""
         if await self._finished(already.file_id):
             return Saved(already.id)
 
         new = _from_file(new, already.file_id)
-        staged, document_id, version_id = await self._reserved(new.source)
+        staged, document_id, version_id = await self._reserved(
+            new.source, batch_id=batch_id
+        )
 
         return await self._start(staged, _job(new, staged, document_id, version_id))
 
     async def _start_version(
-        self, document_id: ids.DocumentId, new: schemas.NewVersion
+        self,
+        document_id: ids.DocumentId,
+        new: schemas.NewVersion,
+        batch_id: ids.FileId | None,
     ) -> Saving:
-        staged, reserved_for, version_id = await self._reserved(new.source, document_id)
+        staged, reserved_for, version_id = await self._reserved(
+            new.source, document_id, batch_id=batch_id
+        )
 
         if reserved_for != document_id:
             message = f"File {new.source.file_id} is being made into {reserved_for}"
@@ -510,7 +533,11 @@ class SavingService:
         return staged is None or staged.promoted_at is not None
 
     async def _reserved(
-        self, source: schemas.Source, document_id: ids.DocumentId | None = None
+        self,
+        source: schemas.Source,
+        document_id: ids.DocumentId | None = None,
+        *,
+        batch_id: ids.FileId | None,
     ) -> tuple[staging_models.StagedDocument, ids.DocumentId, ids.VersionId]:
         """The upload's staging record, and the document and version ids reserved on it:
         `document_id`, for a new version of it, unless others were reserved before."""
@@ -521,12 +548,20 @@ class SavingService:
         if staged is None:
             raise errors.NotStagedError(not_staged)
 
-        # cdp-uploader keys a delivered file by the upload it belongs to, so a file id
-        # paired with another upload's id is a mistake, and would record this file
-        # against the wrong upload.
-        if not staged.path.startswith(f"{source.upload_id}/"):
+        # An uploaded file is keyed by the upload it belongs to, so a file id paired
+        # with another upload's id is a mistake, and would record this file against the
+        # wrong upload.
+        if staged.upload_id != source.upload_id:
             message = f"File {source.file_id} is not part of upload {source.upload_id}"
             raise errors.NotInUploadError(message)
+
+        if staged.batch_id != batch_id:
+            message = (
+                f"File {source.file_id} is part of batch {staged.batch_id}"
+                if staged.batch_id
+                else f"File {source.file_id} is not part of batch {batch_id}"
+            )
+            raise errors.NotInBatchError(message)
 
         if not staged.processing.is_parsed:
             message = f"File {source.file_id} is {staged.processing.status}, not parsed"

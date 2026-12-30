@@ -1858,7 +1858,7 @@
         "description": "Which upload the document is, as the front end knows it.\n\nOnly names it: where the file is, and whether it parsed, are read from its\nstaging record, so the caller never says where to read from.",
         "properties": {
           "fileId": {
-            "description": "The file's id, as cdp-uploader's status reports it",
+            "description": "The file's id: cdp-uploader's, or the batch's for a guide from a batch",
             "title": "Fileid",
             "type": "string"
           },
@@ -2238,7 +2238,6 @@
       },
       "app__guide_batches__models__ProblemCode": {
         "enum": [
-          "upload_refused",
           "invalid_zip",
           "invalid_manifest",
           "invalid_details",
@@ -2573,7 +2572,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The file has not parsed, or is being made into a version of a guide there is already"
+            "description": "The file has not parsed, or is being made into a version of a guide there is already, or is part of a batch"
           },
           "422": {
             "content": {
@@ -2669,6 +2668,44 @@
           }
         ],
         "summary": "List Batches",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/guides/staging/batches/callback": {
+      "post": {
+        "description": "Take a zip file from cdp-uploader, and import it in the background. One that was\nrefused makes no batch: cdp-uploader's own status says why.",
+        "operationId": "handle_callback_guides_staging_batches_callback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCallbackPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The import has started, or had already"
+          },
+          "204": {
+            "description": "No file was delivered, so there is nothing to import"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handle Callback",
         "tags": [
           "admin"
         ]
@@ -3310,7 +3347,7 @@
             "description": "No such document, or no such staged file"
           },
           "409": {
-            "description": "The file has not parsed, or is being made into another document, or the version it replaces is not the latest any more: then `detail.latestVersionId` names the latest"
+            "description": "The file has not parsed, or is being made into another document, or is part of a batch, or the version it replaces is not the latest any more: then `detail.latestVersionId` names the latest"
           },
           "422": {
             "content": {

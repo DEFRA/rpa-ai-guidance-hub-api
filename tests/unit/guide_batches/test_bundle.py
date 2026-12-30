@@ -163,6 +163,12 @@ class TestARefusedBundle:
     def test_is_not_a_zip(self):
         assert _problems(b"not a zip") == [(CODES.INVALID_ZIP, None)]
 
+    def test_lists_too_much_to_be_opened(self, monkeypatch):
+        content = guide_bundles.zipped({"x" * 60_000 + str(n): b"" for n in range(90)})
+        monkeypatch.delattr(zipfile, "ZipFile")
+
+        assert _problems(content) == [(CODES.INVALID_ZIP, None)]
+
     def test_has_no_manifest(self):
         content = guide_bundles.zipped({"Claims.docx": b"document"})
 
@@ -320,6 +326,22 @@ class TestARefusedBundle:
             (CODES.FILE_MISSING, "Missing.docx"),
             (CODES.INVALID_DETAILS, "Claims.docx"),
             (CODES.DUPLICATE_GUIDE, "Claims.docx"),
+        ]
+
+    def test_shortens_the_long_path_of_a_document_not_listed(self):
+        path = f"{'x' * 1000}.docx"
+        content = guide_bundles.zipped(
+            {
+                "Guides/manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+                "Guides/Claims.docx": b"document",
+                f"Guides/{path}": b"document",
+                path: b"document",
+            }
+        )
+
+        assert _problems(content) == [
+            (CODES.FILE_NOT_LISTED, f"{'x' * 199}…"),
+            (CODES.FILE_NOT_LISTED, f"{'x' * 199}…"),
         ]
 
     def test_shortens_a_long_file_name_in_its_problems(self):

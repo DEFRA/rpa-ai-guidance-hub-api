@@ -28,6 +28,11 @@ class NotParsedError(SaveRefusedError):
     """Raised for a file whose parse has not completed."""
 
 
+class NotInBatchError(SaveRefusedError):
+    """Raised for a file of a batch that is saved other than from that batch, or for a
+    file that is not in the batch it is saved from."""
+
+
 class ReservedElsewhereError(SaveRefusedError):
     """Raised for a file that is being made into another guide."""
 
