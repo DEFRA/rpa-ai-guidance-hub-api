@@ -65,6 +65,22 @@ def get_batch_importer(
     )
 
 
+async def _refuse_unless_delivered(
+    importer: importing.BatchImporter, zip_file: staging_models.UploadedDocument
+) -> None:
+    if await importer.was_delivered(zip_file):
+        return
+
+    logger.warning(
+        "Refusing callback for guide batch %s: not delivered by cdp-uploader",
+        zip_file.file_id,
+    )
+    raise fastapi.HTTPException(
+        status_code=fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=f"File {zip_file.file_id} was not delivered to the key given",
+    )
+
+
 async def _start_import_once(
     database: pymongo.asynchronous.database.AsyncDatabase,
     importer: importing.BatchImporter,
@@ -137,6 +153,11 @@ async def handle_callback(
     if not zip_files:
         logger.info("Guide batch callback named no completed file")
         return fastapi.Response(status_code=fastapi.status.HTTP_204_NO_CONTENT)
+
+    # All of them first, as the callback is not authenticated and a batch, once claimed,
+    # ignores any later callback for its file.
+    for zip_file in zip_files:
+        await _refuse_unless_delivered(importer, zip_file)
 
     for zip_file in zip_files:
         await _start_import_once(database, importer, zip_file)
