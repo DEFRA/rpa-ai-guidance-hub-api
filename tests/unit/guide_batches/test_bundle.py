@@ -328,6 +328,22 @@ class TestARefusedBundle:
             (CODES.DUPLICATE_GUIDE, "Claims.docx"),
         ]
 
+    def test_shortens_the_long_path_of_a_document_not_listed(self):
+        path = f"{'x' * 1000}.docx"
+        content = guide_bundles.zipped(
+            {
+                "Guides/manifest.json": guide_bundles.manifest(guide_bundles.guide()),
+                "Guides/Claims.docx": b"document",
+                f"Guides/{path}": b"document",
+                path: b"document",
+            }
+        )
+
+        assert _problems(content) == [
+            (CODES.FILE_NOT_LISTED, f"{'x' * 199}…"),
+            (CODES.FILE_NOT_LISTED, f"{'x' * 199}…"),
+        ]
+
     def test_shortens_a_long_file_name_in_its_problems(self):
         listing = guide_bundles.manifest(guide_bundles.guide(f"{'x' * 1000}.docx"))
         content = guide_bundles.zipped({"manifest.json": listing})

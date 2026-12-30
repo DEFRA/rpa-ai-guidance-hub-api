@@ -75,7 +75,9 @@ def _files_by_path(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     repeated = [path for path, count in counts.items() if count > 1]
 
     if repeated:
-        message = f"In the zip file more than once: {', '.join(repeated)}"
+        message = (
+            f"In the zip file more than once: {manifest.shorten(', '.join(repeated))}"
+        )
         raise _refused_bundle_error(message)
 
     return dict(files)
@@ -93,7 +95,8 @@ def _refuse_if_too_large(files: Mapping[str, zipfile.ZipInfo]) -> None:
     ]
 
     if too_large:
-        message = f"Larger than {MAX_FILE_BYTES // _MIB}MB: {', '.join(too_large)}"
+        paths = manifest.shorten(", ".join(too_large))
+        message = f"Larger than {MAX_FILE_BYTES // _MIB}MB: {paths}"
         raise _refused_bundle_error(message)
 
     if sum(info.file_size for info in files.values()) > MAX_UNPACKED_BYTES:
@@ -216,7 +219,7 @@ def _problems_with_unlisted_documents(
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
             f"The document is in the zip file but not in {manifest.NAME}",
-            path,
+            manifest.shorten(path),
         )
         for path in documents
         if _is_word_document(path) and path not in listed
@@ -230,7 +233,7 @@ def _problems_with_documents_outside(
         models.Problem(
             models.ProblemCode.FILE_NOT_LISTED,
             f"The document is outside the folder that {manifest.NAME} is in",
-            path,
+            manifest.shorten(path),
         )
         for path in files
         if _is_word_document(path)
