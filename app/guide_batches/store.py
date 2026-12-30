@@ -75,13 +75,7 @@ async def find(
     if found is None:
         return None
 
-    batch = models.GuideBatch.from_document(found)
-    if _has_stopped(batch):
-        return dataclasses.replace(
-            batch, status=models.BatchStatus.FAILED, problems=(STOPPED,)
-        )
-
-    return batch
+    return _fail_batch_if_stopped(models.GuideBatch.from_document(found))
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)
@@ -107,12 +101,7 @@ async def list_batches(
     )
     batches = [models.BatchSummary.from_document(found) async for found in cursor]
 
-    return [
-        dataclasses.replace(batch, status=models.BatchStatus.FAILED, problem_count=1)
-        if _has_stopped(batch)
-        else batch
-        for batch in batches
-    ]
+    return [_fail_summary_if_stopped(batch) for batch in batches]
 
 
 def _not_expired() -> dict[str, Any]:
@@ -120,12 +109,28 @@ def _not_expired() -> dict[str, Any]:
     return {"expiresAt": {"$gt": dt.datetime.now(tz=dt.UTC)}}
 
 
-def _has_stopped(batch: models.GuideBatch | models.BatchSummary) -> bool:
+def _import_has_stopped(batch: models.GuideBatch | models.BatchSummary) -> bool:
     """Whether the batch's import ended without finishing."""
     if batch.status is not models.BatchStatus.PROCESSING:
         return False
 
     return dt.datetime.now(tz=dt.UTC) - batch.updated_at > _STALE_IMPORT
+
+
+def _fail_batch_if_stopped(batch: models.GuideBatch) -> models.GuideBatch:
+    if not _import_has_stopped(batch):
+        return batch
+
+    return dataclasses.replace(
+        batch, status=models.BatchStatus.FAILED, problems=(STOPPED,)
+    )
+
+
+def _fail_summary_if_stopped(batch: models.BatchSummary) -> models.BatchSummary:
+    if not _import_has_stopped(batch):
+        return batch
+
+    return dataclasses.replace(batch, status=models.BatchStatus.FAILED, problem_count=1)
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)
@@ -164,6 +169,7 @@ async def finish(
 ) -> None:
     """Record that the batch is ready to convert, or the problems that stop it."""
     status = models.BatchStatus.FAILED if problems else models.BatchStatus.READY
+
     await database[BATCHES].update_one(
         {"_id": batch_id, "status": models.BatchStatus.PROCESSING.value},
         {

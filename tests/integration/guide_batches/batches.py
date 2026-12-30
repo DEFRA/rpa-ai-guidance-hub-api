@@ -18,6 +18,7 @@ async def claimed(hub) -> str:
     """The id of a batch that nothing has imported yet."""
     file_id = str(uuid.uuid4())
     await store.claim(hub.database, file_id, retention=dt.timedelta(hours=24))
+
     return file_id
 
 
@@ -39,6 +40,7 @@ def delivered(hub, content: bytes) -> dict[str, Any]:
     hub.s3.put_object(
         Bucket=config.get_config().source_docs_s3_bucket, Key=key, Body=content
     )
+
     return cdp_uploader.uploaded_file_entry(file_id, s3_key=key)
 
 
@@ -46,6 +48,7 @@ async def imported(hub, content: bytes) -> dict[str, Any]:
     """The batch made from the zip file `content`, once it has been imported."""
     entry = delivered(hub, content)
     await called_back(hub, entry)
+
     return await settled(hub, entry["fileId"])
 
 
@@ -55,6 +58,7 @@ async def settled(hub, file_id: str) -> dict[str, Any]:
         batch = await read(hub, file_id)
         if batch["status"] != "processing":
             return batch
+
         await asyncio.sleep(0.01)
 
     message = f"Batch {file_id} is still processing"

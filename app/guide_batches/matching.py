@@ -14,75 +14,65 @@ from app.guidance import records, source_links
 from app.guide_batches import models
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     import pymongo.asynchronous.database
 
     from app.guide_batches import manifest
 
 
-async def matched(
-    database: pymongo.asynchronous.database.AsyncDatabase,
-    listed: Sequence[manifest.GuideDetails],
-) -> tuple[list[models.BatchGuide], list[models.Problem]]:
-    """Each guide listed, with the version it replaces, and those that cannot be
-    matched."""
-    links = [source_links.checked(guide.source_link).canonical_link for guide in listed]
-    known = await records.guides_known_by(database, links)
-    targets = [
-        guide.guide_id or known.get(link)
-        for guide, link in zip(listed, links, strict=True)
-    ]
-
-    latest = await _latest(database, [each for each in targets if each is not None])
-
-    guides: list[models.BatchGuide] = []
-    problems: list[models.Problem] = []
-    seen: set[str | guidance_ids.DocumentId] = set()
-
-    for guide, link, target in zip(listed, links, targets, strict=True):
-        if target is not None and target not in latest:
-            problems.append(
-                models.Problem(
-                    models.ProblemCode.UNKNOWN_GUIDE,
-                    f"The hub has no guide {target}",
-                    guide.file,
-                    "guideId",
-                )
-            )
-            continue
-
-        if link in seen or target in seen:
-            problems.append(
-                models.Problem(
-                    models.ProblemCode.DUPLICATE_GUIDE,
-                    "Another document in the manifest is for the same guide",
-                    guide.file,
-                    "sourceLink" if link in seen else "guideId",
-                )
-            )
-            continue
-
-        seen.add(link)
-        if target is not None:
-            seen.add(target)
-
-        guides.append(_batch_guide(guide, latest[target] if target else None))
-
-    return guides, problems
-
-
-async def _latest(
+async def _latest_versions_of_existing(
     database: pymongo.asynchronous.database.AsyncDatabase,
     document_ids: Sequence[guidance_ids.DocumentId],
 ) -> dict[guidance_ids.DocumentId, guidance_models.Version]:
     """The latest version of each guide there is: a version can be recorded for a guide
     that is not, when its save stopped part way."""
-    there = await records.existing(database, document_ids)
-    return await records.latest_versions_of(database, list(there))
+    existing = await records.existing(database, document_ids)
+
+    return await records.latest_versions_of(database, list(existing))
 
 
-def _batch_guide(
+def _problem_in_match(
+    guide: manifest.GuideDetails,
+    link: str,
+    target: guidance_ids.DocumentId | None,
+    latest: Mapping[guidance_ids.DocumentId, guidance_models.Version],
+    seen: Collection[str | guidance_ids.DocumentId],
+) -> models.Problem | None:
+    if target is not None and target not in latest:
+        return models.Problem(
+            models.ProblemCode.UNKNOWN_GUIDE,
+            f"The hub has no guide {target}",
+            guide.file,
+            "guideId",
+        )
+
+    if link in seen or target in seen:
+        return models.Problem(
+            models.ProblemCode.DUPLICATE_GUIDE,
+            "Another document in the manifest is for the same guide",
+            guide.file,
+            "sourceLink" if link in seen else "guideId",
+        )
+
+    return None
+
+
+def _to_replaced_version(
+    latest: guidance_models.Version | None,
+) -> models.ReplacedVersion | None:
+    if latest is None:
+        return None
+
+    return models.ReplacedVersion(
+        document_id=latest.document_id,
+        version_id=latest.id,
+        title=latest.title,
+        version_number=latest.version_number,
+    )
+
+
+def _to_batch_guide(
     guide: manifest.GuideDetails, latest: guidance_models.Version | None
 ) -> models.BatchGuide:
     return models.BatchGuide(
@@ -95,14 +85,43 @@ def _batch_guide(
         source_link=guide.source_link,
         metadata=guide.metadata,
         title=guide.title,
-        replaces=(
-            None
-            if latest is None
-            else models.ReplacedVersion(
-                document_id=latest.document_id,
-                version_id=latest.id,
-                title=latest.title,
-                version_number=latest.version_number,
-            )
-        ),
+        replaces=_to_replaced_version(latest),
     )
+
+
+async def match_guides(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    listed: Sequence[manifest.GuideDetails],
+) -> tuple[list[models.BatchGuide], list[models.Problem]]:
+    """Each guide listed, with the version it replaces, and those that cannot be
+    matched."""
+    links = [source_links.checked(guide.source_link).canonical_link for guide in listed]
+    known = await records.guides_known_by(database, links)
+    targets = [
+        guide.guide_id or known.get(link)
+        for guide, link in zip(listed, links, strict=True)
+    ]
+
+    latest = await _latest_versions_of_existing(
+        database, [target for target in targets if target is not None]
+    )
+
+    guides: list[models.BatchGuide] = []
+    problems: list[models.Problem] = []
+    seen: set[str | guidance_ids.DocumentId] = set()
+
+    for guide, link, target in zip(listed, links, targets, strict=True):
+        problem = _problem_in_match(guide, link, target, latest, seen)
+
+        if problem is not None:
+            problems.append(problem)
+            continue
+
+        seen.add(link)
+
+        if target is not None:
+            seen.add(target)
+
+        guides.append(_to_batch_guide(guide, latest[target] if target else None))
+
+    return guides, problems

@@ -23,11 +23,13 @@ from tests.fakes import submitter as fake_submitter
 @pytest.fixture
 def s3_client(moto_s3):
     settings = config.get_config()
+
     for bucket in (settings.source_docs_s3_bucket, settings.managed_docs_s3_bucket):
         moto_s3.create_bucket(
             Bucket=bucket,
             CreateBucketConfiguration={"LocationConstraint": "eu-west-2"},
         )
+
     return moto_s3
 
 
@@ -36,6 +38,7 @@ async def hub(mongo_database, s3_client):
     """The API's client, and what is behind it."""
     await store.ensure_indexes(mongo_database)
     await guidance_records.ensure_indexes(mongo_database)
+
     staging = staging_router.get_staging_store(mongo_database)
     submitter = fake_submitter.InMemorySubmitter(
         conversion.ConversionHandler(

@@ -8,7 +8,7 @@ import uuid
 from app.guidance.documents.staging import store as staging_store
 from app.guide_batches import store
 from tests.fixtures import cdp_uploader, guide_bundles, word_documents
-from tests.guide_batches import batches
+from tests.integration.guide_batches import batches
 
 _MINTED = ("uploadId", "fileId")
 

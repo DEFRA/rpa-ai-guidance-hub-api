@@ -26,6 +26,8 @@ from app.guide_batches import importing, schemas, store
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
 
+    from app.guidance.documents.staging import models as staging_models
+
 logger = logging.getLogger(__name__)
 
 PREFIX = "/guides/staging/batches"
@@ -41,7 +43,7 @@ Staging = Annotated[
 ]
 
 
-def _retention() -> dt.timedelta:
+def _batch_retention() -> dt.timedelta:
     return dt.timedelta(seconds=config.get_config().guide_batch_retention_seconds)
 
 
@@ -60,8 +62,24 @@ def get_batch_importer(
         checking,
         s3_client=s3_client,
         bucket=config.get_config().source_docs_s3_bucket,
-        retention=_retention(),
+        retention=_batch_retention(),
     )
+
+
+async def _start_import_once(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    importer: importing.BatchImporter,
+    zip_file: staging_models.UploadedDocument,
+) -> None:
+    claimed = await store.claim(
+        database, zip_file.file_id, retention=_batch_retention()
+    )
+
+    if not claimed:
+        logger.info("Ignoring duplicate callback for guide batch %s", zip_file.file_id)
+        return
+
+    tasks.start(importer.run, zip_file.file_id, zip_file.s3_key)
 
 
 @router.get("")
@@ -106,17 +124,12 @@ async def handle_callback(
     """Take a zip file from cdp-uploader, and import it in the background. One that was
     refused makes no batch: cdp-uploader's own status says why."""
     zip_files = payload.uploaded_documents()
+
     if not zip_files:
         logger.info("Guide batch callback named no completed file")
         return fastapi.Response(status_code=fastapi.status.HTTP_204_NO_CONTENT)
 
     for zip_file in zip_files:
-        if not await store.claim(database, zip_file.file_id, retention=_retention()):
-            logger.info(
-                "Ignoring duplicate callback for guide batch %s", zip_file.file_id
-            )
-            continue
-
-        tasks.start(importer.run, zip_file.file_id, zip_file.s3_key)
+        await _start_import_once(database, importer, zip_file)
 
     return fastapi.Response(status_code=fastapi.status.HTTP_202_ACCEPTED)
