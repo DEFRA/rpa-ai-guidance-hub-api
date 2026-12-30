@@ -117,7 +117,7 @@ class BatchImporter:
         )
         bundle.refuse_if_zip_too_large(found["ContentLength"])
 
-        with tempfile.TemporaryFile() as file:
+        with await asyncio.to_thread(tempfile.TemporaryFile) as file:
             await asyncio.to_thread(
                 self._s3.download_fileobj, self._bucket, s3_key, file
             )
