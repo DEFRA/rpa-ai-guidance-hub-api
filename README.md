@@ -383,7 +383,8 @@ vouches for the user, so the API only checks the caller is the UI.
      failed after 10 minutes: upload the zip again.
 
   A guide is a new version of the guide whose id the manifest gives (`guideId`), else of
-  the guide with its SharePoint link, else a new guide. `defaults` gives the details that
+  the guide with its SharePoint link, else a new guide. Guides in one manifest can share a
+  SharePoint link only if each gives its `guideId`. `defaults` gives the details that
   guides share:
 
   ```json

@@ -110,6 +110,14 @@ async def match_guides(
     problems: list[models.Problem] = []
     seen: set[str | guidance_ids.DocumentId] = set()
 
+    # Two guides can have one link, but then only their ids tell them apart: every guide
+    # with the link must give its own.
+    links_without_id = {
+        link
+        for guide, link in zip(listed, links, strict=True)
+        if guide.guide_id is None
+    }
+
     for guide, link, target in zip(listed, links, targets, strict=True):
         problem = _problem_in_match(guide, link, target, latest, seen)
 
@@ -117,7 +125,8 @@ async def match_guides(
             problems.append(problem)
             continue
 
-        seen.add(link)
+        if link in links_without_id:
+            seen.add(link)
 
         if target is not None:
             seen.add(target)

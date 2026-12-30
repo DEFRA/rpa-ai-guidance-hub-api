@@ -162,6 +162,24 @@ class TestABatchThatCannotBeMatched:
         [problem] = batch["problems"]
         assert (problem["code"], problem["field"]) == ("duplicate_guide", "sourceLink")
 
+    @pytest.mark.parametrize("id_first", [False, True])
+    async def test_has_one_source_link_with_and_without_a_guide_id(self, hub, id_first):
+        there = _named("There")
+        guide = await batches.saved(hub, there, guide_bundles.bundle(there))
+        without_id = _named("Without")
+        with_id = {
+            **_named("With"),
+            "guideId": guide["id"],
+            "sourceLink": without_id["sourceLink"],
+        }
+        listed = [with_id, without_id] if id_first else [without_id, with_id]
+
+        batch = await batches.imported(hub, guide_bundles.bundle(*listed))
+
+        [problem] = batch["problems"]
+        assert (problem["code"], problem["field"]) == ("duplicate_guide", "sourceLink")
+        assert problem["file"] == listed[1]["file"]
+
 
 class TestAGuideTheHubHas:
     async def test_is_matched_by_its_source_link(self, hub):
@@ -189,6 +207,24 @@ class TestAGuideTheHubHas:
         [matched] = batch["guides"]
         assert matched["replaces"]["guideId"] == guide["id"]
         assert matched["replaces"]["versionId"] == guide["versions"][0]["id"]
+
+    async def test_can_share_a_source_link_when_each_is_given_by_its_id(self, hub):
+        first, second = _named("First"), _named("Second")
+        guides = [
+            await batches.saved(hub, named, guide_bundles.bundle(named))
+            for named in (first, second)
+        ]
+        listed = [
+            {**named, "guideId": guide["id"], "sourceLink": first["sourceLink"]}
+            for named, guide in zip((first, second), guides, strict=True)
+        ]
+
+        batch = await batches.imported(hub, guide_bundles.bundle(*listed))
+
+        assert batch["status"] == "ready"
+        assert [each["replaces"]["guideId"] for each in batch["guides"]] == [
+            guide["id"] for guide in guides
+        ]
 
 
 class TestAGuideOfABatch:
