@@ -385,7 +385,9 @@ vouches for the user, so the API only checks the caller is the UI.
 
   A guide is a new version of the guide whose id the manifest gives (`guideId`), else of
   the guide with its SharePoint link, else a new guide. Guides in one manifest can share a
-  SharePoint link only if each gives its `guideId`. `defaults` gives the details that
+  SharePoint link only if each gives its `guideId`. A new guide that another batch is
+  already converting, by its SharePoint link, fails the import, or is refused when it is
+  converted if the batch was imported first. `defaults` gives the details that
   guides share:
 
   ```json

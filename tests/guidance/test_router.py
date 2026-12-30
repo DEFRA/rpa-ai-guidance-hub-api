@@ -256,7 +256,12 @@ class FakeStaging:
             )
         return self.staged[file_id]
 
-    async def start_saving(self, file_id: str) -> bool:
+    async def start_saving(
+        self,
+        file_id: str,
+        *,
+        claimed_link: str | None = None,  # noqa: ARG002 - only batches claim links
+    ) -> bool:
         staged = self.staged.get(file_id)
         if staged is None or staged.document_id is None:
             return False

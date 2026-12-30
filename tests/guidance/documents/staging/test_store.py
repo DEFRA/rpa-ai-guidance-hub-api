@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.guidance import errors as guidance_errors
 from app.guidance.documents.staging import models, store
 from app.guidance.parsing import errors, problems
 from app.guidance.parsing import models as parsing_models
@@ -674,3 +675,70 @@ class TestGetMany:
 
     async def test_asks_for_nothing_when_given_nothing(self, staging_store):
         assert await staging_store.get_many([]) == {}
+
+
+class TestClaimingALink:
+    """A save of a new guide claims its source link, so that no other file's can."""
+
+    @pytest.fixture(autouse=True)
+    async def _indexes(self, staging_store):
+        await staging_store.ensure_indexes()
+
+    @pytest.fixture
+    def link(self) -> str:
+        return f"https://defra.sharepoint.com/{uuid.uuid4()}.docx"
+
+    async def _reserved(self, staging_store) -> str:
+        file_id = f"link-{uuid.uuid4()}"
+        await TestReserveIds()._parsed(staging_store, file_id)
+        await staging_store.reserve_ids(file_id)
+
+        return file_id
+
+    async def test_files_racing_to_claim_a_link_claim_it_once(
+        self, staging_store, link
+    ):
+        file_ids = [await self._reserved(staging_store) for _ in range(5)]
+
+        outcomes = await asyncio.gather(
+            *(staging_store.start_saving(each, claimed_link=link) for each in file_ids),
+            return_exceptions=True,
+        )
+
+        refused = [each for each in outcomes if each is not True]
+        assert len(refused) == 4
+        assert all(
+            isinstance(each, guidance_errors.LinkClaimedError) for each in refused
+        )
+
+    async def test_a_failed_save_gives_its_claim_up(self, staging_store, link):
+        first = await self._reserved(staging_store)
+        second = await self._reserved(staging_store)
+        await staging_store.start_saving(first, claimed_link=link)
+        await staging_store.fail_saving(first, REFUSED_WRITE, UNEXPECTED)
+
+        assert await staging_store.start_saving(second, claimed_link=link) is True
+
+    async def test_a_finished_save_keeps_its_claim(self, staging_store, link):
+        first = await self._reserved(staging_store)
+        second = await self._reserved(staging_store)
+        await staging_store.start_saving(first, claimed_link=link)
+        await staging_store.promote(first)
+
+        with pytest.raises(guidance_errors.LinkClaimedError):
+            await staging_store.start_saving(second, claimed_link=link)
+
+    async def test_saves_that_claim_no_link_do_not_clash(self, staging_store):
+        file_ids = [await self._reserved(staging_store) for _ in range(2)]
+
+        started = [await staging_store.start_saving(each) for each in file_ids]
+
+        assert started == [True, True]
+
+    async def test_finds_the_links_claimed(self, staging_store, link):
+        file_id = await self._reserved(staging_store)
+        await staging_store.start_saving(file_id, claimed_link=link)
+
+        found = await staging_store.claimed_links([link, f"{link}-unclaimed"])
+
+        assert found == {link}

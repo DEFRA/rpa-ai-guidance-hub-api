@@ -28,7 +28,8 @@ _CONCURRENCY = 5
 
 
 class RefusalReason(enum.StrEnum):
-    # The hub's guides have changed since the batch was matched with them.
+    # The hub's guides have changed since the batch was matched with them, or are about
+    # to: another upload with the same source link is being made into a guide.
     GUIDE_CHANGED = "guide_changed"
     # The staged document is gone.
     EXPIRED = "expired"
@@ -40,6 +41,7 @@ class RefusalReason(enum.StrEnum):
 _REASONS: dict[type[errors.SaveRefusedError], RefusalReason] = {
     errors.ReplacedVersionError: RefusalReason.GUIDE_CHANGED,
     errors.NoSuchGuideError: RefusalReason.GUIDE_CHANGED,
+    errors.LinkClaimedError: RefusalReason.GUIDE_CHANGED,
     errors.NotStagedError: RefusalReason.EXPIRED,
     errors.NotStartedError: RefusalReason.NOT_STARTED,
 }
@@ -102,7 +104,9 @@ async def _convert_one(
 
             return None
 
-        if await _made_since(database, guide):
+        link = source_links.checked(guide.source_link).canonical_link
+
+        if await _made_since(database, guide, link):
             return Refusal(
                 guide.file_id,
                 RefusalReason.GUIDE_CHANGED,
@@ -110,7 +114,9 @@ async def _convert_one(
             )
 
         await saving_service.save_guide(
-            guidance_schemas.NewDocument(**details), batch_id=batch_id
+            guidance_schemas.NewDocument(**details),
+            batch_id=batch_id,
+            claimed_link=link,
         )
     except errors.SaveRefusedError as refused:
         reason = _REASONS.get(type(refused), RefusalReason.UNEXPECTED)
@@ -120,14 +126,14 @@ async def _convert_one(
 
 
 async def _made_since(
-    database: pymongo.asynchronous.database.AsyncDatabase, guide: models.BatchGuide
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    guide: models.BatchGuide,
+    link: str,
 ) -> bool:
-    """Whether a guide with a new guide's source link has been made since they were
-    matched, other than from this document."""
-    link = source_links.checked(guide.source_link).canonical_link
-    known = await records.guides_known_by(database, [link])
-    if link not in known:
+    """Whether a guide with a new guide's canonical source link has been made since they
+    were matched. Never so once this document's own guide is made: its save may still
+    have to be finished, whichever guide has the link now."""
+    if await records.find_by_upload(database, guide.upload_id) is not None:
         return False
 
-    holder = await records.find(database, known[link])
-    return holder is not None and holder.upload_id != guide.upload_id
+    return link in await records.guides_known_by(database, [link])

@@ -402,10 +402,15 @@ class SavingService:
         self._submitter = submitter
 
     async def save_guide(
-        self, new: schemas.NewDocument, *, batch_id: ids.FileId | None = None
+        self,
+        new: schemas.NewDocument,
+        *,
+        batch_id: ids.FileId | None = None,
+        claimed_link: str | None = None,
     ) -> Saving | Saved:
         """Start saving an upload as a guide of its own. A file of a batch is saved only
-        from that batch, `batch_id`.
+        from that batch, `batch_id`. With `claimed_link`, a canonical source link, it is
+        refused if another upload's save has claimed the same one.
 
         A file whose ids are reserved for a new version of a guide there is already is
         refused: saving it as a new guide would make a live version of that one.
@@ -416,7 +421,7 @@ class SavingService:
         already = await records.find_by_upload(self._database, new.source.upload_id)
 
         if already is not None:
-            return await self._save_guide_again(already, new, batch_id)
+            return await self._save_guide_again(already, new, batch_id, claimed_link)
 
         staged, document_id, version_id = await self._reserved(
             new.source, batch_id=batch_id
@@ -430,7 +435,9 @@ class SavingService:
 
             raise errors.ReservedElsewhereError(message)
 
-        return await self._start(staged, _job(new, staged, document_id, version_id))
+        return await self._start(
+            staged, _job(new, staged, document_id, version_id), claimed_link
+        )
 
     async def save_version(
         self,
@@ -476,6 +483,7 @@ class SavingService:
         already: models.Document,
         new: schemas.NewDocument,
         batch_id: ids.FileId | None,
+        claimed_link: str | None,
     ) -> Saving | Saved:
         """Finish the save of an upload whose document is there already."""
         if await self._finished(already.file_id):
@@ -486,7 +494,9 @@ class SavingService:
             new.source, batch_id=batch_id
         )
 
-        return await self._start(staged, _job(new, staged, document_id, version_id))
+        return await self._start(
+            staged, _job(new, staged, document_id, version_id), claimed_link
+        )
 
     async def _start_version(
         self,
@@ -590,10 +600,13 @@ class SavingService:
         return found is not None and found.upload_id != upload_id
 
     async def _start(
-        self, staged: staging_models.StagedDocument, job: schemas.ConversionJob
+        self,
+        staged: staging_models.StagedDocument,
+        job: schemas.ConversionJob,
+        claimed_link: str | None = None,
     ) -> Saving:
         """Send the job, unless its save is under way or done."""
-        if await self._staging.start_saving(staged.file_id):
+        if await self._staging.start_saving(staged.file_id, claimed_link=claimed_link):
             await self._send(job)
 
         return Saving(await self._staging.get(staged.file_id) or staged)

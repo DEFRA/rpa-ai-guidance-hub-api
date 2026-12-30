@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from app.guidance.documents.staging import store as staging_store
+from app.search import search_service
 from tests.fixtures import guide_bundles
 from tests.integration.guide_batches import batches
 
@@ -127,6 +128,88 @@ class TestAGuideTheHubHas:
 
         assert answer["refused"][0]["reason"] == "guide_changed"
         assert await _versions(hub, guide_id) == ["1.0"]
+
+
+class TestTwoBatchesWithOneNewGuide:
+    """Both uploaded before the hub has the guide."""
+
+    async def _imported_twice(self, hub) -> tuple[dict, dict]:
+        content = guide_bundles.bundle(_named("Claims"))
+
+        return await batches.imported(hub, content), await batches.imported(
+            hub, content
+        )
+
+    async def test_make_it_once_while_the_first_is_queued(self, hub):
+        first, second = await self._imported_twice(hub)
+        handler, hub.submitter.handler = hub.submitter.handler, None
+
+        started = await batches.converted(hub, first)
+        answer = await batches.converted(hub, second)
+
+        [job] = hub.submitter.sent
+        await handler(job, last_delivery=True)
+        after = [await batches.read(hub, each["fileId"]) for each in (first, second)]
+        assert started["refused"] == []
+        assert answer["refused"][0]["reason"] == "guide_changed"
+        assert [each["guides"][0]["processing"]["stage"] for each in after] == [
+            "save",
+            "parse",
+        ]
+
+    async def test_cannot_import_the_second_while_the_first_is_converting(self, hub):
+        named = _named("Claims")
+        content = guide_bundles.bundle(named)
+        first = await batches.imported(hub, content)
+        handler, hub.submitter.handler = hub.submitter.handler, None
+        await batches.converted(hub, first)
+
+        during = await batches.imported(hub, content)
+        await handler(hub.submitter.sent[0], last_delivery=True)
+        after = await batches.imported(hub, content)
+
+        [problem] = during["problems"]
+        assert during["status"] == "failed"
+        assert (problem["code"], problem["file"], problem["field"]) == (
+            "duplicate_guide",
+            named["file"],
+            "sourceLink",
+        )
+        assert after["status"] == "ready"
+        assert after["guides"][0]["action"] == "already_held"
+
+    async def test_make_it_from_the_second_when_the_first_failed(self, hub):
+        first, second = await self._imported_twice(hub)
+        hub.submitter.refusal = RuntimeError("the queue is out of reach")
+        await batches.converted(hub, first)
+        hub.submitter.refusal = None
+
+        answer = await batches.converted(hub, second)
+        again = await batches.converted(hub, first)
+
+        assert answer["refused"] == []
+        assert answer["batch"]["guides"][0]["guideId"] is not None
+        assert again["refused"][0]["reason"] == "guide_changed"
+
+
+class TestAGuideThatSearchWasNotGiven:
+    async def test_is_finished_though_another_guide_has_its_link_now(self, hub):
+        named = _named("Claims")
+        other_id = await _guide_in_hub(hub, _named("Other"))
+        batch = await batches.imported(hub, guide_bundles.bundle(named))
+        hub.search_index.failure = search_service.IndexRefusedError("refused")
+        failed = await batches.converted(hub, batch)
+        hub.search_index.failure = None
+        await _guide_in_hub(hub, {**named, "guideId": other_id, "versionNumber": "2.0"})
+
+        answer = await batches.converted(hub, batch)
+
+        [before], [after] = failed["batch"]["guides"], answer["batch"]["guides"]
+        indexed, _ = hub.search_index.indexed[-1]
+        assert before["processing"]["status"] == "failed"
+        assert answer["refused"] == []
+        assert after["processing"]["status"] == "complete"
+        assert str(indexed.document_id) == after["guideId"]
 
 
 class TestABatchWithTwoDocumentsForOneGuide:
