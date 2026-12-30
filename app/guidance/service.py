@@ -38,6 +38,7 @@ from app.guidance import errors, ids, models, records, schemas
 from app.guidance.documents import store
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.parsing import parser
+from app.reference import service as reference_service
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
@@ -209,14 +210,19 @@ COUNTED_FILTERS = ("scheme", "system", "audience")
 _COUNTING_NONE = ("schemes",)
 
 
+_FILTER_KEYS: dict[str, reference_service.ReferenceType] = {
+    "scheme": "schemes",
+    "system": "systems",
+    "audience": "audience",
+    "guidance_type": "guidanceType",
+}
+
+
 def _filters() -> dict[str, tuple[str, list[dict[str, str]]]]:
     """Each filter's name, the metadata key it narrows, and its reference data."""
-    reference = config.get_config()
     return {
-        "scheme": ("schemes", reference.reference_schemes),
-        "system": ("systems", reference.reference_systems),
-        "audience": ("audience", reference.reference_audiences),
-        "guidance_type": ("guidanceType", reference.reference_guidance_types),
+        name: (key, reference_service.options(key))
+        for name, key in _FILTER_KEYS.items()
     }
 
 
@@ -242,17 +248,15 @@ def metadata_filters(
     Raises:
         UnknownFilterValueError: if a value is not in the reference data.
     """
-    known = _filters()
-
     metadata: dict[str, list[str | None]] = {}
     for name, values in requested.items():
-        key, options = known[name]
-        allowed = {option["label"] for option in options}
-        unknown = sorted({value for value in values if value is not None} - allowed)
+        key = _FILTER_KEYS[name]
+        given = {value for value in values if value is not None}
+        unknown = sorted(reference_service.unknown_values(key, given))
         if unknown:
             message = (
                 f"Unknown {name} {', '.join(unknown)}; "
-                f"expected one of {', '.join(sorted(allowed))}"
+                f"expected one of {', '.join(sorted(reference_service.labels(key)))}"
             )
             raise UnknownFilterValueError(message)
         metadata[key] = list(values)
