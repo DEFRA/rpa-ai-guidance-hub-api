@@ -40,10 +40,7 @@ def delivered(hub, content: bytes) -> dict[str, Any]:
     file_id = str(uuid.uuid4())
     key = f"{uuid.uuid4()}/{file_id}"
     hub.s3.put_object(
-        Bucket=config.get_config().source_docs_s3_bucket,
-        Key=key,
-        Body=content,
-        Metadata={"fileid": file_id},
+        Bucket=config.get_config().source_docs_s3_bucket, Key=key, Body=content
     )
 
     return cdp_uploader.uploaded_file_entry(file_id, s3_key=key)

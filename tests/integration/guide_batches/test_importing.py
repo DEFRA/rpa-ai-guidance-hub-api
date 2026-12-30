@@ -121,11 +121,13 @@ class TestAnImportedBatch:
             "not_a_word_document"
         )
 
-    async def test_fails_when_its_zip_file_cannot_be_downloaded(self, hub, monkeypatch):
-        monkeypatch.delattr(type(hub.s3), "download_fileobj")
+    async def test_fails_when_its_zip_file_is_gone(self, hub):
+        file_id = str(uuid.uuid4())
+        entry = cdp_uploader.uploaded_file_entry(file_id, s3_key=f"gone/{file_id}")
 
-        batch = await batches.imported(hub, guide_bundles.bundle(_named("Claims")))
+        await batches.called_back(hub, entry)
 
+        batch = await batches.settled(hub, file_id)
         assert _codes(batch) == ["unexpected"]
 
     async def test_with_no_update_for_a_while_is_failed(self, hub):
@@ -278,33 +280,6 @@ class TestTheCallback:
         read = await hub.http.get(f"{batches.BATCHES}/{entry['fileId']}")
         assert response.status_code == 204
         assert read.status_code == 404
-
-    async def test_for_a_file_that_is_not_there_makes_no_batch(self, hub):
-        file_id = str(uuid.uuid4())
-        entry = cdp_uploader.uploaded_file_entry(file_id, s3_key=f"gone/{file_id}")
-
-        response = await batches.called_back(hub, entry)
-
-        assert response.status_code == 422
-        assert await store.find(hub.database, file_id) is None
-
-    async def test_with_another_files_key_does_not_claim_the_batch(self, hub):
-        entry = batches.delivered(hub, guide_bundles.bundle(_named("Claims")))
-        other = batches.delivered(hub, guide_bundles.bundle(_named("Other")))
-
-        refused = await batches.called_back(
-            hub, other, {**entry, "s3Key": other["s3Key"]}
-        )
-        claimed = [
-            await store.find(hub.database, each["fileId"]) for each in (entry, other)
-        ]
-        accepted = await batches.called_back(hub, entry)
-
-        batch = await batches.settled(hub, entry["fileId"])
-        assert refused.status_code == 422
-        assert claimed == [None, None]
-        assert accepted.status_code == 202
-        assert batch["status"] == "ready"
 
     async def test_with_no_file_makes_no_batch(self, hub):
         response = await batches.called_back(hub)

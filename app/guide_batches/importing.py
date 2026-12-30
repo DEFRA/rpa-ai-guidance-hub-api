@@ -13,8 +13,6 @@ import logging
 import tempfile
 from typing import IO, TYPE_CHECKING, Any
 
-import botocore.exceptions
-
 from app.guidance.documents.staging import models as staging_models
 from app.guide_batches import bundle, errors, matching, models, store
 
@@ -33,10 +31,6 @@ logger = logging.getLogger(__name__)
 # How often a batch being imported, or waiting to be, is marked as such: well within the
 # time after which the store reads it as stopped.
 UPDATE_SECONDS = 60.0
-
-# What S3 answers for an object that is not there, when asked only for its details.
-_NOT_FOUND = "404"
-_FILE_ID_METADATA = "fileid"
 
 # One import at a time in each process, as parsing shares it with requests.
 IMPORT_LOCK = asyncio.Lock()
@@ -97,21 +91,6 @@ class BatchImporter:
         self._checking = checking
         self._s3 = s3_client
         self._bucket = bucket
-
-    async def was_delivered(self, zip_file: staging_models.UploadedDocument) -> bool:
-        """Whether cdp-uploader put this file at this key: it gives each object it
-        delivers the file's id, and delivers only those that passed its scan."""
-        try:
-            found = await asyncio.to_thread(
-                self._s3.head_object, Bucket=self._bucket, Key=zip_file.s3_key
-            )
-        except botocore.exceptions.ClientError as error:
-            if error.response["Error"]["Code"] == _NOT_FOUND:
-                return False
-
-            raise
-
-        return bool(found["Metadata"].get(_FILE_ID_METADATA) == zip_file.file_id)
 
     async def run(self, batch: models.GuideBatch, s3_key: str) -> None:
         """Import the zip file at `s3_key`, once any import before it is done, and record

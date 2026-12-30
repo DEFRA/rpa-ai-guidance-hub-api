@@ -370,10 +370,8 @@ vouches for the user, so the API only checks the caller is the UI.
 
   1. The UI asks cdp-uploader for an upload to the source documents bucket, with
      `callback` `<API>/guides/staging/batches/callback`.
-  2. The callback checks that the object it names carries that `fileId` in the metadata
-     cdp-uploader gives it (422 if not, or if there is no object). It then records a
-     batch, known by the zip file's `fileId`, and starts the import in the background.
-     The import checks the whole manifest and
+  2. The callback records a batch, known by the zip file's `fileId`, and starts the
+     import in the background. It checks the whole manifest and
      every document in the zip, matches each guide with the hub's, then stages and
      checks each document as an upload of its own. The API needs to write to the source
      documents bucket for this. The zip can be up to 1GB, and each instance imports one
@@ -467,8 +465,7 @@ docs (`/docs`, `/redoc`, `/openapi.json`), `POST /guides/staging/callback` and
 calls, and it sends no token. Each lives on a router of its own (`callback_router`) mounted outside
 the authenticated routes, so nothing else gains access;
 `tests/auth/test_jwks_integration.py` lists them in `PUBLIC_OPERATIONS`, and
-fails if any other route is left open. The batches callback also checks that cdp-uploader
-delivered the file it names.
+fails if any other route is left open.
 
 **What a caller sends:** `Authorization: Bearer <jwt>`.
 
