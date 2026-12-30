@@ -8,10 +8,12 @@ import uuid
 from typing import Any
 
 from app import config
+from app.guidance import schemas, service
 from app.guide_batches import store
 from tests.fixtures import cdp_uploader
 
 BATCHES = "/guides/staging/batches"
+ADMIN = {"id": "admin", "name": "An Admin"}
 
 
 async def claimed(hub) -> str:
@@ -63,3 +65,25 @@ async def settled(hub, file_id: str) -> dict[str, Any]:
 
     message = f"Batch {file_id} is still processing"
     raise AssertionError(message)
+
+
+async def saved(hub, named: dict[str, Any], content: bytes) -> dict[str, Any]:
+    """The hub's guide made from `named`, the only guide of the zip file `content`."""
+    batch = await imported(hub, content)
+    stored = await store.find(hub.database, batch["fileId"])
+    [guide] = stored.guides
+    new = schemas.NewDocument.model_validate(
+        {
+            "source": {"uploadId": guide.upload_id, "fileId": guide.file_id},
+            "metadata": guide.metadata,
+            "title": guide.title,
+            "versionNumber": guide.version_number,
+            "sourceLink": named["sourceLink"],
+            "createdBy": ADMIN,
+        }
+    )
+
+    saving = service.SavingService(hub.database, hub.staging, hub.submitter)
+    outcome = await saving.save_guide(new, batch_id=stored.file_id)
+
+    return (await hub.http.get(f"/guides/{outcome.staged.document_id}")).json()

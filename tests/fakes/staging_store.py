@@ -27,7 +27,7 @@ class InMemoryStagingStore(store.StagingStore):
         path: str,
         *,
         batch_id: str | None = None,
-        retention: dt.timedelta | None = None,  # noqa: ARG002 - nothing here expires
+        expires_at: dt.datetime | None = None,  # noqa: ARG002 - nothing here expires
     ) -> bool:
         existing = self.records.get(file_id)
 

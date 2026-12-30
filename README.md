@@ -374,7 +374,8 @@ vouches for the user, so the API only checks the caller is the UI.
      import in the background. It checks the whole manifest and
      every document in the zip, matches each guide with the hub's, then stages and
      checks each document as an upload of its own. The API needs to write to the source
-     documents bucket for this.
+     documents bucket for this. The zip can be up to 1GB, and each instance imports one
+     batch at a time.
   3. The batch is then `ready`, or `failed` with every problem found
      (`GET /guides/staging/batches/<file id>`). An import cut short by a restart reads as
      failed after 10 minutes: upload the zip again.

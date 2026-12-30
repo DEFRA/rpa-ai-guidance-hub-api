@@ -8,6 +8,7 @@ is. If any is refused, none of the batch can be converted.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import tempfile
 from typing import IO, TYPE_CHECKING, Any
@@ -16,8 +17,7 @@ from app.guidance.documents.staging import models as staging_models
 from app.guide_batches import bundle, errors, matching, models, store
 
 if TYPE_CHECKING:
-    import datetime as dt
-    from collections.abc import Sequence
+    from collections.abc import AsyncIterator, Sequence
 
     import pymongo.asynchronous.database
 
@@ -27,6 +27,13 @@ if TYPE_CHECKING:
     from app.guide_batches import manifest
 
 logger = logging.getLogger(__name__)
+
+# How often a batch being imported, or waiting to be, is marked as such: well within the
+# time after which the store reads it as stopped.
+UPDATE_SECONDS = 60.0
+
+# One import at a time in each process, as parsing shares it with requests.
+IMPORT_LOCK = asyncio.Lock()
 
 
 def _problem_in_staged_document(
@@ -42,6 +49,33 @@ def _problem_in_staged_document(
     )
 
 
+async def _touch_repeatedly(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    batch_id: guidance_ids.FileId,
+) -> None:
+    while True:
+        await asyncio.sleep(UPDATE_SECONDS)
+
+        try:
+            await store.touch(database, batch_id)
+        except Exception:
+            logger.exception("Could not update guide batch %s", batch_id)
+
+
+@contextlib.asynccontextmanager
+async def _keep_updated(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    batch_id: guidance_ids.FileId,
+) -> AsyncIterator[None]:
+    updates = asyncio.create_task(_touch_repeatedly(database, batch_id))
+
+    try:
+        yield
+    finally:
+        updates.cancel()
+        await asyncio.gather(updates, return_exceptions=True)
+
+
 class BatchImporter:
     def __init__(  # noqa: PLR0913 - what it works with
         self,
@@ -51,19 +85,23 @@ class BatchImporter:
         *,
         s3_client: Any,
         bucket: str,
-        retention: dt.timedelta,
     ) -> None:
         self._database = database
         self._staging = staging
         self._checking = checking
         self._s3 = s3_client
         self._bucket = bucket
-        self._retention = retention
 
-    async def run(self, batch_id: guidance_ids.FileId, s3_key: str) -> None:
-        """Import the zip file at `s3_key`, and record what stopped it, if anything."""
+    async def run(self, batch: models.GuideBatch, s3_key: str) -> None:
+        """Import the zip file at `s3_key`, once any import before it is done, and record
+        what stopped it, if anything."""
+        batch_id = batch.file_id
+
         try:
-            problems = await self._import_zip_file(batch_id, s3_key)
+            async with _keep_updated(self._database, batch_id), IMPORT_LOCK:
+                problems = await self._import_zip_file(batch, s3_key)
+        except errors.RefusedBundleError as refused:
+            problems = list(refused.problems)
         except Exception:
             logger.exception("Could not import guide batch %s", batch_id)
             problems = [store.STOPPED]
@@ -72,39 +110,40 @@ class BatchImporter:
         await store.finish(self._database, batch_id, problems)
 
     async def _import_zip_file(
-        self, batch_id: guidance_ids.FileId, s3_key: str
+        self, batch: models.GuideBatch, s3_key: str
     ) -> list[models.Problem]:
+        found = await asyncio.to_thread(
+            self._s3.head_object, Bucket=self._bucket, Key=s3_key
+        )
+        bundle.refuse_if_zip_too_large(found["ContentLength"])
+
         with tempfile.TemporaryFile() as file:
             await asyncio.to_thread(
                 self._s3.download_fileobj, self._bucket, s3_key, file
             )
 
-            return await self._check_and_stage_guides(batch_id, file)
+            return await self._check_and_stage_guides(batch, file)
 
     async def _check_and_stage_guides(
-        self, batch_id: guidance_ids.FileId, file: IO[bytes]
+        self, batch: models.GuideBatch, file: IO[bytes]
     ) -> list[models.Problem]:
-        try:
-            opened = await asyncio.to_thread(bundle.open_bundle, file)
-        except errors.RefusedBundleError as refused:
-            return list(refused.problems)
-
+        opened = await asyncio.to_thread(bundle.open_bundle, file)
         guides, problems = await matching.match_guides(self._database, opened.guides)
 
         if problems:
             return problems
 
-        await store.set_guides(self._database, batch_id, guides)
+        await store.set_guides(self._database, batch.file_id, guides)
 
         # One at a time: parsing is heavy, and requests share this process.
         for listed, guide in zip(opened.guides, guides, strict=True):
-            await self._stage_guide(batch_id, opened, listed, guide)
+            await self._stage_guide(batch, opened, listed, guide)
 
         return await self._problems_in_staged_documents(guides)
 
     async def _stage_guide(
         self,
-        batch_id: guidance_ids.FileId,
+        batch: models.GuideBatch,
         opened: bundle.Bundle,
         listed: manifest.GuideDetails,
         guide: models.BatchGuide,
@@ -118,12 +157,11 @@ class BatchImporter:
         await self._staging.claim(
             document.file_id,
             document.s3_key,
-            batch_id=batch_id,
-            retention=self._retention,
+            batch_id=batch.file_id,
+            expires_at=batch.expires_at,
         )
 
         await self._checking.validate_and_parse(document)
-        await store.touch(self._database, batch_id)
 
     def _upload_document(
         self,

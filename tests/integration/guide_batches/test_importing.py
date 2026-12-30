@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import uuid
 
+import pytest
+
 from app.guidance.documents.staging import store as staging_store
-from app.guide_batches import store
+from app.guide_batches import bundle, importing, store
 from tests.fixtures import cdp_uploader, guide_bundles, word_documents
 from tests.integration.guide_batches import batches
 
@@ -57,10 +60,36 @@ class TestAnImportedBatch:
         staged = await hub.database[staging_store.COLLECTION_NAME].find_one(
             {"_id": batch["guides"][0]["fileId"]}
         )
-        kept_for = staged["expires_at"] - staged["created_at"]
+        stored = await hub.database[store.BATCHES].find_one({"_id": batch["fileId"]})
 
         assert staged["batch_id"] == batch["fileId"]
-        assert kept_for == dt.timedelta(hours=24)
+        assert staged["expires_at"] == stored["expiresAt"]
+
+    async def test_that_is_too_large_is_not_downloaded(self, hub, monkeypatch):
+        monkeypatch.setattr(bundle, "MAX_ZIP_BYTES", 10)
+        monkeypatch.delattr(type(hub.s3), "download_fileobj")
+
+        batch = await batches.imported(hub, guide_bundles.bundle(_named("Claims")))
+
+        assert batch["status"] == "failed"
+        assert _codes(batch) == ["invalid_zip"]
+
+    async def test_waits_for_the_one_before_it_and_is_kept_updated(
+        self, hub, monkeypatch
+    ):
+        monkeypatch.setattr(importing, "UPDATE_SECONDS", 0.01)
+        entry = batches.delivered(hub, guide_bundles.bundle(_named("Claims")))
+
+        async with importing.IMPORT_LOCK:
+            await batches.called_back(hub, entry)
+            await asyncio.sleep(0.2)
+            waiting = await store.find(hub.database, entry["fileId"])
+
+        batch = await batches.settled(hub, entry["fileId"])
+
+        assert waiting.guides == ()
+        assert waiting.updated_at > waiting.created_at
+        assert batch["status"] == "ready"
 
     async def test_that_was_refused_stages_nothing(self, hub):
         content = guide_bundles.zipped(
@@ -134,6 +163,66 @@ class TestABatchThatCannotBeMatched:
 
         [problem] = batch["problems"]
         assert (problem["code"], problem["field"]) == ("duplicate_guide", "sourceLink")
+
+
+class TestAGuideTheHubHas:
+    async def test_is_matched_by_its_source_link(self, hub):
+        named = _named("Claims")
+        guide = await batches.saved(hub, named, guide_bundles.bundle(named))
+
+        batch = await batches.imported(
+            hub, guide_bundles.bundle({**named, "versionNumber": "2.0"})
+        )
+
+        [matched] = batch["guides"]
+        assert matched["action"] == "update"
+        assert matched["replaces"]["guideId"] == guide["id"]
+        assert matched["replaces"]["versionId"] == guide["versions"][0]["id"]
+
+    async def test_is_matched_by_its_id_before_a_link_to_another(self, hub):
+        linked, chosen = _named("Linked"), _named("Chosen")
+        await batches.saved(hub, linked, guide_bundles.bundle(linked))
+        guide = await batches.saved(hub, chosen, guide_bundles.bundle(chosen))
+
+        batch = await batches.imported(
+            hub, guide_bundles.bundle({**linked, "guideId": guide["id"]})
+        )
+
+        [matched] = batch["guides"]
+        assert matched["replaces"]["guideId"] == guide["id"]
+        assert matched["replaces"]["versionId"] == guide["versions"][0]["id"]
+
+
+class TestAGuideOfABatch:
+    @pytest.mark.parametrize("as_version", [False, True])
+    async def test_is_not_saved_as_one_uploaded_on_its_own(self, hub, as_version):
+        there = _named("There")
+        guide = await batches.saved(hub, there, guide_bundles.bundle(there))
+        named = _named("Claims")
+        batch = await batches.imported(hub, guide_bundles.bundle(named))
+        stored = await store.find(hub.database, batch["fileId"])
+        new = {
+            "source": {
+                "uploadId": stored.guides[0].upload_id,
+                "fileId": stored.guides[0].file_id,
+            },
+            "metadata": {},
+            "versionNumber": "1.0",
+            "sourceLink": named["sourceLink"],
+            "createdBy": batches.ADMIN,
+        }
+        path = "/guides"
+
+        if as_version:
+            path = f"/guides/{guide['id']}/versions"
+            new["replacesVersionId"] = guide["versions"][0]["id"]
+
+        response = await hub.http.post(path, json=new)
+
+        staged = await hub.staging.get(stored.guides[0].file_id)
+        assert response.status_code == 409
+        assert batch["fileId"] in response.json()["detail"]
+        assert staged.document_id is None
 
 
 class TestTheCallback:

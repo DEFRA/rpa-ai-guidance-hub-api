@@ -2572,7 +2572,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The file has not parsed, or is being made into a version of a guide there is already"
+            "description": "The file has not parsed, or is being made into a version of a guide there is already, or is part of a batch"
           },
           "422": {
             "content": {
@@ -2689,12 +2689,10 @@
         },
         "responses": {
           "202": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
+            "description": "The import has started, or had already"
+          },
+          "204": {
+            "description": "No file was delivered, so there is nothing to import"
           },
           "422": {
             "content": {
@@ -3349,7 +3347,7 @@
             "description": "No such document, or no such staged file"
           },
           "409": {
-            "description": "The file has not parsed, or is being made into another document, or the version it replaces is not the latest any more: then `detail.latestVersionId` names the latest"
+            "description": "The file has not parsed, or is being made into another document, or is part of a batch, or the version it replaces is not the latest any more: then `detail.latestVersionId` names the latest"
           },
           "422": {
             "content": {

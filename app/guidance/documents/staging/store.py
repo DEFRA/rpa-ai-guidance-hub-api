@@ -37,7 +37,7 @@ class StagingStore(Protocol):
         path: str,
         *,
         batch_id: ids.FileId | None = None,
-        retention: timedelta | None = None,
+        expires_at: datetime | None = None,
     ) -> bool: ...
 
     async def mark_complete(
@@ -113,12 +113,12 @@ class MongoStagingStore:
         path: str,
         *,
         batch_id: ids.FileId | None = None,
-        retention: timedelta | None = None,
+        expires_at: datetime | None = None,
     ) -> bool:
-        """Stage the file, unless it is staged already, for `retention` if given, else
-        the store's own. Names the batch it was uploaded in, if any."""
+        """Stage the file, unless it is staged already, until `expires_at` if given,
+        else for the store's retention. Names the batch it was uploaded in, if any."""
         now = datetime.now(UTC)
-        kept_for = retention or timedelta(seconds=self._retention_seconds)
+        expiry = expires_at or now + timedelta(seconds=self._retention_seconds)
         batch = {} if batch_id is None else {"batch_id": batch_id}
 
         try:
@@ -132,7 +132,7 @@ class MongoStagingStore:
                         _STAGE: staging_models.ProcessingStage.PARSE.value,
                         _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
                         "updated_at": now,
-                        "expires_at": now + kept_for,
+                        "expires_at": expiry,
                     },
                     "$setOnInsert": {"path": path, "created_at": now, **batch},
                 },

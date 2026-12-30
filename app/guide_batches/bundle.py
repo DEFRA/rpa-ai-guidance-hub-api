@@ -43,6 +43,7 @@ _WORD_SUFFIX = ".docx"
 _MAC_FOLDER = "__MACOSX"
 _LOCK_FILE = "~$"
 
+MAX_ZIP_BYTES = 1024 * _MIB
 MAX_FILES = 500
 MAX_FILE_BYTES = 100 * _MIB
 MAX_UNPACKED_BYTES = 1024 * _MIB
@@ -255,6 +256,17 @@ class Bundle:
     def read(self, guide: manifest.GuideDetails) -> bytes:
         """The guide's document."""
         return _read_file(self._archive, self._documents[_normalise_path(guide.file)])
+
+
+def refuse_if_zip_too_large(size: int) -> None:
+    """Refuse a zip file by its size, before it is downloaded.
+
+    Raises:
+        errors.RefusedBundleError: if it is larger than `MAX_ZIP_BYTES`.
+    """
+    if size > MAX_ZIP_BYTES:
+        message = f"The zip file is larger than {MAX_ZIP_BYTES // _MIB}MB"
+        raise _refused_bundle_error(message)
 
 
 def open_bundle(file: IO[bytes]) -> Bundle:

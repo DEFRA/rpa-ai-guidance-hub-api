@@ -62,7 +62,6 @@ def get_batch_importer(
         checking,
         s3_client=s3_client,
         bucket=config.get_config().source_docs_s3_bucket,
-        retention=_batch_retention(),
     )
 
 
@@ -71,15 +70,13 @@ async def _start_import_once(
     importer: importing.BatchImporter,
     zip_file: staging_models.UploadedDocument,
 ) -> None:
-    claimed = await store.claim(
-        database, zip_file.file_id, retention=_batch_retention()
-    )
+    batch = await store.claim(database, zip_file.file_id, retention=_batch_retention())
 
-    if not claimed:
+    if batch is None:
         logger.info("Ignoring duplicate callback for guide batch %s", zip_file.file_id)
         return
 
-    tasks.start(importer.run, zip_file.file_id, zip_file.s3_key)
+    tasks.start(importer.run, batch, zip_file.s3_key)
 
 
 @router.get("")
@@ -115,7 +112,19 @@ async def read_batch(
     return schemas.BatchResponse.from_models(batch, staged)
 
 
-@callback_router.post("/callback", status_code=fastapi.status.HTTP_202_ACCEPTED)
+@callback_router.post(
+    "/callback",
+    status_code=fastapi.status.HTTP_202_ACCEPTED,
+    response_class=fastapi.Response,
+    responses={
+        fastapi.status.HTTP_202_ACCEPTED: {
+            "description": "The import has started, or had already",
+        },
+        fastapi.status.HTTP_204_NO_CONTENT: {
+            "description": "No file was delivered, so there is nothing to import",
+        },
+    },
+)
 async def handle_callback(
     payload: staging_schemas.UploadCallbackPayload,
     database: Database,

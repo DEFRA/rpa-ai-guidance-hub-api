@@ -1,7 +1,7 @@
 """The `guide_batches` collection: one record per batch, removed by Mongo once it
 expires. A converted guide does not need its batch, which only gets it that far.
 
-Importing a batch updates its record at every guide. One with no update for a while has
+Importing a batch updates its record every minute. One with no update for a while has
 nothing working on it, as a restart ends an import part way, and is read as failed.
 """
 
@@ -45,8 +45,8 @@ async def claim(
     file_id: guidance_ids.FileId,
     *,
     retention: dt.timedelta,
-) -> bool:
-    """Record a batch for an uploaded zip file. False if it has one already, as
+) -> models.GuideBatch | None:
+    """Record a batch for an uploaded zip file. None if it has one already, as
     cdp-uploader can call back more than once."""
     now = dt.datetime.now(tz=dt.UTC)
     batch = models.GuideBatch(
@@ -60,9 +60,9 @@ async def claim(
     try:
         await database[BATCHES].insert_one(batch.to_document())
     except pymongo.errors.DuplicateKeyError:
-        return False
+        return None
 
-    return True
+    return batch
 
 
 @mongo_timeouts.mongo(mongo_timeouts.FAST)
