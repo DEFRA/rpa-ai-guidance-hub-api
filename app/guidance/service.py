@@ -617,10 +617,14 @@ class SavingService:
         except Exception as unsent:
             logger.exception("Could not send the conversion of file %s", job.file_id)
 
+            # It is there already when an earlier attempt failed after committing it.
+            document = await records.find(self._database, job.document_id)
+
             await self._staging.fail_saving(
                 job.file_id,
                 "The conversion could not be started",
                 staging_models.ProcessingErrorCode.NOT_STARTED,
+                committed=document is not None,
             )
 
             message = "The conversion could not be started; try again"

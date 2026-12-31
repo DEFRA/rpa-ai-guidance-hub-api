@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import uuid
 
+import pytest
+
+from app import config
+from app.guidance import records, source_links
 from app.guidance.documents.staging import store as staging_store
 from app.search import search_service
 from tests.fixtures import guide_bundles
@@ -25,6 +31,18 @@ async def _guide_in_hub(hub, guide: dict) -> str:
 async def _versions(hub, guide_id: str) -> list[str]:
     guide = (await hub.http.get(f"/guides/{guide_id}")).json()
     return [version["versionNumber"] for version in guide["versions"]]
+
+
+async def _guides_made_with(hub, named: dict) -> list[uuid.UUID]:
+    """The ids of the recorded guides with a version that has `named`'s source link."""
+    link = source_links.checked(named["sourceLink"]).canonical_link
+    versions = await hub.database[records.VERSIONS].distinct(
+        records.DOCUMENT_ID, {"sourceLink.canonicalLink": link}
+    )
+
+    return await hub.database[records.DOCUMENTS].distinct(
+        "_id", {"_id": {"$in": versions}}
+    )
 
 
 class TestConvertingAGuide:
@@ -192,7 +210,121 @@ class TestTwoBatchesWithOneNewGuide:
         assert again["refused"][0]["reason"] == "guide_changed"
 
 
+class TestASecondBatchPausedBeforeItClaimsTheLink:
+    """It has found no guide with its source link, and then the first batch's save of
+    that guide runs."""
+
+    @pytest.fixture
+    def named(self) -> dict:
+        return _named("Claims")
+
+    @pytest.fixture
+    async def first(self, hub, named) -> dict:
+        return await batches.imported(hub, guide_bundles.bundle(named))
+
+    @pytest.fixture
+    async def second(self, hub, named) -> dict:
+        return await batches.imported(hub, guide_bundles.bundle(named))
+
+    @pytest.fixture
+    def paused(self, hub, second, monkeypatch):
+        """Convert the second batch, holding it at its claim until the block ends."""
+        reached, resumed = asyncio.Event(), asyncio.Event()
+        start_saving = staging_store.MongoStagingStore.start_saving
+
+        async def held(self, file_id, **options) -> bool:
+            if file_id == second["guides"][0]["fileId"]:
+                reached.set()
+                await resumed.wait()
+
+            return await start_saving(self, file_id, **options)
+
+        monkeypatch.setattr(staging_store.MongoStagingStore, "start_saving", held)
+
+        @contextlib.asynccontextmanager
+        async def converting():
+            async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+                request = tasks.create_task(batches.converted(hub, second))
+                await reached.wait()
+                yield request
+                resumed.set()
+
+        return converting
+
+    async def test_is_refused_when_the_first_failed_after_making_the_guide(
+        self, hub, named, first, paused
+    ):
+        handler, hub.submitter.handler = hub.submitter.handler, None
+        await batches.converted(hub, first)
+        hub.search_index.failure = search_service.IndexRefusedError("refused")
+
+        async with paused() as request:
+            await handler(hub.submitter.sent[0], last_delivery=True)
+            hub.submitter.handler = handler
+
+        failed = await batches.read(hub, first["fileId"])
+        [refusal] = request.result()["refused"]
+        assert failed["guides"][0]["processing"]["status"] == "failed"
+        assert refusal["reason"] == "guide_changed"
+        assert len(await _guides_made_with(hub, named)) == 1
+
+    async def test_is_refused_when_the_first_could_not_be_sent_again(
+        self, hub, named, first, paused
+    ):
+        hub.search_index.failure = search_service.IndexRefusedError("refused")
+        handler, hub.submitter.handler = hub.submitter.handler, None
+        await batches.converted(hub, first)
+
+        async with paused() as request:
+            await handler(hub.submitter.sent[0], last_delivery=True)
+            hub.submitter.refusal = RuntimeError("the queue is out of reach")
+            again = await batches.converted(hub, first)
+            hub.submitter.refusal = None
+            hub.submitter.handler = handler
+
+        assert again["refused"][0]["reason"] == "not_started"
+        assert request.result()["refused"][0]["reason"] == "guide_changed"
+        assert len(await _guides_made_with(hub, named)) == 1
+
+    async def test_makes_the_guide_when_the_first_failed_before_making_it(
+        self, hub, named, first, paused
+    ):
+        handler, hub.submitter.handler = hub.submitter.handler, None
+        await batches.converted(hub, first)
+        source = await hub.staging.get(first["guides"][0]["fileId"])
+        hub.s3.delete_object(
+            Bucket=config.get_config().source_docs_s3_bucket, Key=source.path
+        )
+
+        async with paused() as request:
+            await handler(hub.submitter.sent[0], last_delivery=True)
+            hub.submitter.handler = handler
+
+        answer = request.result()
+        assert answer["refused"] == []
+        assert [str(each) for each in await _guides_made_with(hub, named)] == [
+            answer["batch"]["guides"][0]["guideId"]
+        ]
+
+
 class TestAGuideThatSearchWasNotGiven:
+    async def test_is_finished_when_converted_again(self, hub):
+        named = _named("Claims")
+        batch = await batches.imported(hub, guide_bundles.bundle(named))
+        hub.search_index.failure = search_service.IndexRefusedError("refused")
+        failed = await batches.converted(hub, batch)
+        hub.search_index.failure = None
+
+        answer = await batches.converted(hub, batch)
+
+        [before], [after] = failed["batch"]["guides"], answer["batch"]["guides"]
+        assert before["processing"]["status"] == "failed"
+        assert answer["refused"] == []
+        assert after["processing"]["status"] == "complete"
+        assert [str(each) for each in await _guides_made_with(hub, named)] == [
+            after["guideId"]
+        ]
+
     async def test_is_finished_though_another_guide_has_its_link_now(self, hub):
         named = _named("Claims")
         other_id = await _guide_in_hub(hub, _named("Other"))

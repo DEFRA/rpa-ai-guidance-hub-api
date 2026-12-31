@@ -86,6 +86,8 @@ class StagingStore(Protocol):
         reason: str,
         code: staging_models.ProcessingErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
+        *,
+        committed: bool = False,
     ) -> None: ...
 
 
@@ -319,8 +321,9 @@ class MongoStagingStore:
         is kept for its retention again from here, so it outlasts the save.
 
         `claimed_link` is claimed in the same update, so that no other file's save can
-        claim it. The claim goes when the save fails, or the record expires: a finished
-        save keeps it, for a request that looked for its guide just before it was there.
+        claim it. The claim goes when the save fails before its document is committed,
+        or the record expires. A save whose document is committed keeps it, finished or
+        not, for a request that looked for its guide just before it was there.
 
         Returns:
             True if this call started the save; False if one is under way and
@@ -403,9 +406,12 @@ class MongoStagingStore:
         reason: str,
         code: staging_models.ProcessingErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
+        *,
+        committed: bool = False,
     ) -> None:
         """Record that the save failed, and why. It can be started again, and so can
-        another file's that claims the same link.
+        another file's that claims the same link, unless this one's document is
+        `committed`: then the claim is kept (see `start_saving`).
 
         A save already complete stays so: its document exists, whatever an overlapping
         delivery of the same message then does.
@@ -416,6 +422,7 @@ class MongoStagingStore:
         failure = staging_models.ProcessingFailure(
             code=code, message=reason, problems=problems
         )
+        release = {} if committed else {"$unset": {_CLAIMED_LINK: ""}}
 
         await self._collection.update_one(
             {
@@ -434,6 +441,6 @@ class MongoStagingStore:
                     "processing.error": failure.to_document(),
                     "updated_at": datetime.now(UTC),
                 },
-                "$unset": {_CLAIMED_LINK: ""},
+                **release,
             },
         )

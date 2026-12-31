@@ -719,6 +719,21 @@ class TestClaimingALink:
 
         assert await staging_store.start_saving(second, claimed_link=link) is True
 
+    async def test_a_save_that_failed_once_committed_keeps_its_claim(
+        self, staging_store, link
+    ):
+        first = await self._reserved(staging_store)
+        second = await self._reserved(staging_store)
+        await staging_store.start_saving(first, claimed_link=link)
+        await staging_store.fail_saving(
+            first, REFUSED_WRITE, UNEXPECTED, committed=True
+        )
+
+        with pytest.raises(guidance_errors.LinkClaimedError):
+            await staging_store.start_saving(second, claimed_link=link)
+
+        assert await staging_store.start_saving(first, claimed_link=link) is True
+
     async def test_a_finished_save_keeps_its_claim(self, staging_store, link):
         first = await self._reserved(staging_store)
         second = await self._reserved(staging_store)

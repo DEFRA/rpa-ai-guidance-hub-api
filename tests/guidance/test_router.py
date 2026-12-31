@@ -292,6 +292,8 @@ class FakeStaging:
         reason: str,
         code: staging_models.ProcessingErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
+        *,
+        committed: bool = False,  # noqa: ARG002 - only batches claim links
     ) -> None:
         self._process(
             file_id,
