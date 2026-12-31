@@ -57,6 +57,7 @@ def client(
     mocker.patch("app.guidance.link_choices.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.guide_batches.store.ensure_indexes", mocker.AsyncMock())
     mocker.patch("app.users.records.convert_pins_kept_as_ids", mocker.AsyncMock())
+    mocker.patch("app.guidance.records.refresh_every_current", mocker.AsyncMock())
     mocker.patch("app.guidance.guide_links.refresh_out_of_date", mocker.AsyncMock())
 
     fastapi_app = app.entrypoints.fastapi.app
