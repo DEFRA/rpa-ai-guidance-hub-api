@@ -68,6 +68,8 @@ from app.guidance.parsing import colours, images, link_destinations
 from app.guidance.parsing.ooxml import W_VAL, is_toggle_on
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from docx.text.paragraph import Paragraph
 
 # Markdown has no tab stop, and a line that opens with one is a code block, so a tab
@@ -174,8 +176,8 @@ class _Field:
             self.instruction += _instruction_text(run)
             return
 
-        marks = _marks_of(run)
-        self.result.extend(_Run(text, marks) for text in _run_texts(run))
+        for line in _run_lines(run):
+            self.result.extend(line)
 
     def absorb_link(self, link: _Run) -> None:
         """Take a w:hyperlink written inside the field as part of its result.
@@ -198,17 +200,17 @@ class _Field:
         A w:hyperlink nested in the result keeps the address it carries: it is the
         nearer of the two over the text it covers, and the one Word follows. The
         text either side of it is still the field's, so what comes back is one run
-        per stretch rather than one run for the lot.
+        per stretch rather than one run for the lot. A picture is kept as it is too.
         """
         target = _hyperlink_target(self.instruction)
         if not target:
             return self.result
 
         rendered: list[_Run] = []
-        for linked, group in groupby(self.result, key=_wears_a_link):
+        for stands_alone, group in groupby(self.result, key=_stands_alone):
             runs = list(group)
             text = "".join(run.text for run in runs)
-            if linked or not text.strip():
+            if stands_alone or not text.strip():
                 rendered.extend(runs)
             else:
                 rendered.append(_Run(text, _link_marks(runs[0].marks, target)))
@@ -285,21 +287,27 @@ def _absorb_run(
 
 
 def _append_run(lines: list[list[_Run]], run: Any) -> None:
-    """Add one run's content to the line being built, opening a line at each break.
+    """Add one run's content to the line being built, opening a line at each break."""
+    first, *rest = _run_lines(run)
 
-    Word gives a picture a run of its own, holding the drawing and no text, no tab
-    and no break, so the picture is the whole of what such a run has to say.
-    """
+    lines[-1].extend(first)
+    lines.extend(rest)
+
+
+def _run_lines(run: Any) -> list[list[_Run]]:
+    """The run's text and pictures in order, split at each soft break inside it."""
     marks = _marks_of(run)
-    embed = images.embedded_in(run)
-    if embed:
-        lines[-1].append(_Run("", marks, image=embed))
-        return
+    lines: list[list[_Run]] = [[]]
 
-    for index, text in enumerate(_run_texts(run)):
-        if index:
-            lines.append([])
-        lines[-1].append(_Run(text, marks))
+    for child in run:
+        embeds = images.embedded_in(child)
+        lines[-1].extend(_Run("", marks, image=embed) for embed in embeds)
+
+        first, *rest = _run_texts([child])
+        lines[-1].append(_Run(first, marks))
+        lines.extend([_Run(text, marks)] for text in rest)
+
+    return lines
 
 
 def _field_boundary(run: Any) -> _FieldBoundary | None:
@@ -321,8 +329,8 @@ def _hyperlink_target(instruction: str) -> str:
     return match.group(1) if match else ""
 
 
-def _run_texts(run: Any) -> list[str]:
-    """The run's text, split into one string per soft line break inside it."""
+def _run_texts(run: Iterable[Any]) -> list[str]:
+    """The text of a run's children, split into one string per soft line break inside it."""
     texts = [""]
 
     for child in run:
@@ -352,9 +360,9 @@ def _link_run(hyperlink: Any, paragraph: Paragraph) -> _Run | None:
     )
 
 
-def _wears_a_link(run: _Run) -> bool:
-    """Whether this run already carries an address of its own."""
-    return bool(run.marks.link)
+def _stands_alone(run: _Run) -> bool:
+    """Whether a field's own address passes this run by: it has one, or is a picture."""
+    return bool(run.marks.link or run.image)
 
 
 def _link_marks(marks: _Marks, target: str) -> _Marks:

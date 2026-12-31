@@ -233,7 +233,11 @@ class ConversionHandler:
                 upload_metrics.problem(problem, upload_metrics.Stage.CONVERSION)
 
             await self._staging.fail_saving(
-                job.file_id, str(unfixable), _save_code(unfixable), problems
+                job.file_id,
+                str(unfixable),
+                _save_code(unfixable),
+                problems,
+                committed=await self._committed(job),
             )
 
         except Exception as failure:
@@ -244,12 +248,17 @@ class ConversionHandler:
                     job.file_id,
                     str(failure),
                     staging_models.ProcessingErrorCode.UNEXPECTED,
+                    committed=await self._committed(job),
                 )
 
             raise
 
         else:
             attempt.count_saved(started)
+
+    async def _committed(self, job: schemas.ConversionJob) -> bool:
+        """Whether the job's document is there, by this delivery or an earlier one."""
+        return await records.find(self._database, job.document_id) is not None
 
     async def _save(
         self, job: schemas.ConversionJob, attempt: _Attempt

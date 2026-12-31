@@ -37,6 +37,10 @@ class ReservedElsewhereError(SaveRefusedError):
     """Raised for a file that is being made into another guide."""
 
 
+class LinkClaimedError(SaveRefusedError):
+    """Raised for a new guide whose source link another upload's save has claimed."""
+
+
 class ReplacedVersionError(SaveRefusedError):
     """Raised when the version to replace is not the guide's latest any more."""
 

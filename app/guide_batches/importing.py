@@ -128,7 +128,9 @@ class BatchImporter:
         self, batch: models.GuideBatch, file: IO[bytes]
     ) -> list[models.Problem]:
         opened = await asyncio.to_thread(bundle.open_bundle, file)
-        guides, problems = await matching.match_guides(self._database, opened.guides)
+        guides, problems = await matching.match_guides(
+            self._database, self._staging, opened.guides
+        )
 
         if problems:
             return problems

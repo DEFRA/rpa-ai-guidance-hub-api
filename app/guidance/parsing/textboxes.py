@@ -18,22 +18,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from docx.oxml.ns import qn
-
-from app.guidance.parsing import tables
+from app.guidance.parsing import ooxml, tables
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-# The tag a caller dispatches on to recognise a box among the body's other blocks.
-TEXT_BOX = qn("w:txbxContent")
-
-# Markup compatibility, spelled out because python-docx's namespace map has no "mc"
-# prefix to resolve.
-_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
-_ALTERNATE_CONTENT = f"{_MC}AlternateContent"
-_CHOICE = f"{_MC}Choice"
-_FALLBACK = f"{_MC}Fallback"
 
 
 def anchored_in(paragraph: Any) -> Iterator[Any]:
@@ -53,11 +41,11 @@ def anchored_in(paragraph: Any) -> Iterator[Any]:
     pending = [paragraph]
     while pending:
         element = pending.pop()
-        if element.tag == TEXT_BOX:
+        if element.tag == ooxml.TEXT_BOX:
             yield element
             continue
 
-        pending.extend(reversed(_drawn_children(element)))
+        pending.extend(reversed(ooxml.drawn_children(element)))
 
 
 def markdown(box: Any, parent: Any) -> str:
@@ -71,22 +59,3 @@ def markdown(box: Any, parent: Any) -> str:
     inside one still resolves through the document part's relationships.
     """
     return tables.callout(box, parent)
-
-
-def _drawn_children(element: Any) -> list[Any]:
-    """The children Word draws: one branch of an alternate, all of anything else.
-
-    The first mc:Choice is what Word takes when it understands the markup that branch
-    requires, which for a document it has just written it does; mc:Fallback is the
-    answer only when there is no choice at all. Where an alternate offers several
-    choices the first is still taken: picking properly would mean evaluating
-    mc:Requires against a table of every namespace we can render, which is a great
-    deal of machinery for a distinction Word itself rarely draws.
-    """
-    if element.tag != _ALTERNATE_CONTENT:
-        return list(element)
-
-    branch = element.find(_CHOICE)
-    if branch is None:
-        branch = element.find(_FALLBACK)
-    return [] if branch is None else [branch]

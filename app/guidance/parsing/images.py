@@ -41,11 +41,20 @@ from typing import Any
 
 from docx.oxml.ns import qn
 
-from app.guidance.parsing import models
+from app.guidance.parsing import models, ooxml
 
 # The only pictures the hub shows. A guide holding any other is refused, and no other
 # is served, so a type is added here only once it is known to display.
 SUPPORTED_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
+
+# VML's namespace, which python-docx's namespace map does not carry.
+_VML = "{urn:schemas-microsoft-com:vml}"
+
+# The elements that draw a picture, and where each names the part holding its bytes.
+_EMBED_ATTRIBUTES = {
+    qn("a:blip"): qn("r:embed"),
+    f"{_VML}imagedata": qn("r:id"),
+}
 
 # What `placeholder` writes and `resolved` reads back. The only `![]()` in a block is
 # one this module put there, so the pattern needs no guard against document text: the
@@ -66,20 +75,31 @@ def supported_media_type(name: str) -> str | None:
     return media_type if media_type in SUPPORTED_MEDIA_TYPES else None
 
 
-def embedded_in(run: Any) -> str:
-    """The relationship id of the picture this run draws, or "" for any other run.
+def embedded_in(element: Any) -> list[str]:
+    """The relationship ids of the pictures drawn by a run, or by part of one, in order.
 
-    Only the run's own w:drawing children are looked at, never its descendants, and
-    that is what keeps a text box out: Word wraps a text box's drawing in an
-    mc:AlternateContent, so it is a grandchild and `textboxes` deals with it. A
-    drawing holding a shape rather than a picture has no a:blip and is no image here.
+    Word draws a picture as DrawingML (`a:blip`) or as the older VML (`v:imagedata`),
+    which is also how an embedded object, such as a Visio drawing, holds its preview.
+
+    A text box is not looked inside: its paragraphs are read as blocks of their own, and
+    their pictures with them. A shape has no picture, and a linked one no embedded bytes.
     """
-    for drawing in run.findall(qn("w:drawing")):
-        for blip in drawing.iter(qn("a:blip")):
-            embed = blip.get(qn("r:embed"))
-            if embed:
-                return str(embed)
-    return ""
+    embeds = []
+    pending = [element]
+
+    while pending:
+        drawn = pending.pop()
+        if drawn.tag == ooxml.TEXT_BOX:
+            continue
+
+        attribute = _EMBED_ATTRIBUTES.get(drawn.tag)
+        embed = drawn.get(attribute) if attribute else None
+        if embed:
+            embeds.append(str(embed))
+
+        pending.extend(reversed(ooxml.drawn_children(drawn)))
+
+    return embeds
 
 
 def placeholder(embed: str) -> str:
@@ -96,7 +116,13 @@ def resolved(block: str, section: models.MarkdownSection, part: Any) -> str:
     """
 
     def named(match: re.Match[str]) -> str:
-        image = _extracted(match.group(1), part)
+        embed = match.group(1)
+
+        # VML names a linked picture as it does an embedded one, but it has no part.
+        if embed not in part.related_parts:
+            return ""
+
+        image = _extracted(embed, part)
         section.images.append(image)
         return f"![]({image.name})"
 

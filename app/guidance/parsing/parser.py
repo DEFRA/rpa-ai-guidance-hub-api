@@ -23,6 +23,7 @@ from app.guidance.parsing import (
     inline,
     lists,
     models,
+    ooxml,
     problems,
     tables,
     textboxes,
@@ -415,7 +416,7 @@ def _take_whole_block(
     own right and closes one. A text box is a box like any other - what the item
     before it introduces - so it joins that item and closes nothing.
     """
-    if element.tag == textboxes.TEXT_BOX:
+    if element.tag == ooxml.TEXT_BOX:
         _take_box(sections, run, textboxes.markdown(element, document))
         return
 

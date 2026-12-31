@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     import pymongo.asynchronous.database
 
+    from app.guidance.documents.staging import store as staging_store
     from app.guide_batches import manifest
 
 
@@ -58,6 +59,26 @@ def _problem_in_match(
     return None
 
 
+def _problem_in_claim(
+    guide: manifest.GuideDetails,
+    link: str,
+    target: guidance_ids.DocumentId | None,
+    claimed: Collection[str],
+) -> models.Problem | None:
+    """A new guide that is already being made from another batch. Once it is made, the
+    document is matched with it instead."""
+    if target is not None or link not in claimed:
+        return None
+
+    return models.Problem(
+        models.ProblemCode.DUPLICATE_GUIDE,
+        "Another batch is converting a guide with this source link: upload the zip file "
+        "again once it has finished",
+        guide.file,
+        "sourceLink",
+    )
+
+
 def _to_replaced_version(
     latest: guidance_models.Version | None,
 ) -> models.ReplacedVersion | None:
@@ -91,11 +112,15 @@ def _to_batch_guide(
 
 async def match_guides(
     database: pymongo.asynchronous.database.AsyncDatabase,
+    staging: staging_store.StagingStore,
     listed: Sequence[manifest.GuideDetails],
 ) -> tuple[list[models.BatchGuide], list[models.Problem]]:
     """Each guide listed, with the version it replaces, and those that cannot be
     matched."""
     links = [source_links.checked(guide.source_link).canonical_link for guide in listed]
+
+    # Read before the hub's guides, so that a guide made between the two is matched.
+    claimed = await staging.claimed_links(links)
     known = await records.guides_known_by(database, links)
     targets = [
         guide.guide_id or known.get(link)
@@ -119,7 +144,9 @@ async def match_guides(
     }
 
     for guide, link, target in zip(listed, links, targets, strict=True):
-        problem = _problem_in_match(guide, link, target, latest, seen)
+        problem = _problem_in_match(
+            guide, link, target, latest, seen
+        ) or _problem_in_claim(guide, link, target, claimed)
 
         if problem is not None:
             problems.append(problem)

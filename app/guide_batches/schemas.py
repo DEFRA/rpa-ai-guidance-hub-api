@@ -10,9 +10,10 @@ import pydantic
 from pydantic import alias_generators
 
 from app.guidance import ids as guidance_ids
+from app.guidance import schemas as guidance_schemas
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.documents.staging import schemas as staging_schemas
-from app.guide_batches import models
+from app.guide_batches import converting, models
 
 
 class ProblemResponse(pydantic.BaseModel):
@@ -189,3 +190,37 @@ class BatchesResponse(pydantic.BaseModel):
     @classmethod
     def from_models(cls, batches: Iterable[models.BatchSummary]) -> BatchesResponse:
         return cls(batches=[BatchSummaryResponse.from_model(each) for each in batches])
+
+
+class ConvertRequest(pydantic.BaseModel):
+    """The guides chosen from the batch, by `fileId`, and who chose them, who is
+    recorded as each version's creator."""
+
+    file_ids: list[guidance_ids.FileId] = pydantic.Field(alias="fileIds", min_length=1)
+    converted_by: guidance_schemas.Person = pydantic.Field(alias="convertedBy")
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+
+class RefusalResponse(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(
+        alias_generator=alias_generators.to_camel, populate_by_name=True
+    )
+
+    file_id: guidance_ids.FileId
+    reason: converting.RefusalReason
+    message: str
+
+    @classmethod
+    def from_model(cls, refusal: converting.Refusal) -> RefusalResponse:
+        return cls(
+            file_id=refusal.file_id, reason=refusal.reason, message=refusal.message
+        )
+
+
+class ConvertResponse(pydantic.BaseModel):
+    """The batch, whose guides' `processing` says how far each save has got, and the
+    guides that were not converted."""
+
+    batch: BatchResponse
+    refused: list[RefusalResponse]

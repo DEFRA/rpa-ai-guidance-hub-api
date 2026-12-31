@@ -99,6 +99,7 @@ _REFUSED: dict[type[errors.SaveRefusedError], int] = {
     errors.NotInBatchError: fastapi.status.HTTP_409_CONFLICT,
     errors.NotParsedError: fastapi.status.HTTP_409_CONFLICT,
     errors.ReservedElsewhereError: fastapi.status.HTTP_409_CONFLICT,
+    errors.LinkClaimedError: fastapi.status.HTTP_409_CONFLICT,
     errors.ReplacedVersionError: fastapi.status.HTTP_409_CONFLICT,
     errors.NotStartedError: fastapi.status.HTTP_503_SERVICE_UNAVAILABLE,
 }

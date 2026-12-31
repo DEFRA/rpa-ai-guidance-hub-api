@@ -7,6 +7,7 @@ import pymongo.asynchronous.database
 import pymongo.errors
 
 from app.common import mongo_timeouts
+from app.guidance import errors as guidance_errors
 from app.guidance import ids
 from app.guidance.documents.staging import models as staging_models
 from app.guidance.parsing import errors
@@ -14,12 +15,15 @@ from app.guidance.parsing import models as parsing_models
 from app.guidance.parsing import problems as parse_problems
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
 COLLECTION_NAME = "document_staging"
 
 _STAGE = "processing.stage"
 _STATUS = "processing.status"
+
+# The canonical source link of the new guide being made from the file.
+_CLAIMED_LINK = "claimed_link"
 
 _EXISTS = "$exists"
 
@@ -60,13 +64,17 @@ class StagingStore(Protocol):
         self, file_ids: Sequence[ids.FileId]
     ) -> dict[ids.FileId, staging_models.StagedDocument]: ...
 
+    async def claimed_links(self, links: Collection[str]) -> set[str]: ...
+
     async def reserve_ids(
         self, file_id: ids.FileId, document_id: ids.DocumentId | None = None
     ) -> staging_models.StagedDocument | None: ...
 
     async def promote(self, file_id: ids.FileId) -> None: ...
 
-    async def start_saving(self, file_id: ids.FileId) -> bool: ...
+    async def start_saving(
+        self, file_id: ids.FileId, *, claimed_link: str | None = None
+    ) -> bool: ...
 
     async def record_save_progress(
         self, file_id: ids.FileId, completed: int, total: int
@@ -78,6 +86,8 @@ class StagingStore(Protocol):
         reason: str,
         code: staging_models.ProcessingErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
+        *,
+        committed: bool = False,
     ) -> None: ...
 
 
@@ -90,6 +100,11 @@ class MongoStagingStore:
 
     async def ensure_indexes(self) -> None:
         await self._collection.create_index("expires_at", expireAfterSeconds=0)
+        await self._collection.create_index(
+            _CLAIMED_LINK,
+            unique=True,
+            partialFilterExpression={_CLAIMED_LINK: {_EXISTS: True}},
+        )
 
     async def _upgrade(self, file_id: ids.FileId) -> None:
         """Give a record written before `processing` was kept its equivalent, so that
@@ -212,6 +227,15 @@ class MongoStagingStore:
             async for document in cursor
         }
 
+    @mongo_timeouts.mongo(mongo_timeouts.STANDARD)
+    async def claimed_links(self, links: Collection[str]) -> set[str]:
+        """Those of `links`, canonical source links, that a save has claimed."""
+        cursor = self._collection.find(
+            {_CLAIMED_LINK: {"$in": list(links)}}, {_CLAIMED_LINK: True}
+        )
+
+        return {document[_CLAIMED_LINK] async for document in cursor}
+
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
     async def reserve_ids(
         self, file_id: ids.FileId, document_id: ids.DocumentId | None = None
@@ -285,7 +309,9 @@ class MongoStagingStore:
         )
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
-    async def start_saving(self, file_id: ids.FileId) -> bool:
+    async def start_saving(
+        self, file_id: ids.FileId, *, claimed_link: str | None = None
+    ) -> bool:
         """Start saving the document this file converts into, unless it is already
         being saved or has been.
 
@@ -294,10 +320,18 @@ class MongoStagingStore:
         ids are reserved, so the second attempt finishes the same document. The record
         is kept for its retention again from here, so it outlasts the save.
 
+        `claimed_link` is claimed in the same update, so that no other file's save can
+        claim it. The claim goes when the save fails before its document is committed,
+        or the record expires. A save whose document is committed keeps it, finished or
+        not, for a request that looked for its guide just before it was there.
+
         Returns:
             True if this call started the save; False if one is under way and
             recently updated, or finished, or the file is not staged with its ids
             reserved.
+
+        Raises:
+            guidance_errors.LinkClaimedError: if another file has claimed the link.
         """
         await self._upgrade(file_id)
 
@@ -308,34 +342,42 @@ class MongoStagingStore:
             status=staging_models.ProcessingStatus.IN_PROGRESS,
             steps=staging_models.ProcessingSteps(completed=0),
         )
-        result = await self._collection.update_one(
-            {
-                "_id": file_id,
-                "document_id": {_EXISTS: True},
-                "$or": [
-                    {_STAGE: staging_models.ProcessingStage.PARSE.value},
-                    {
-                        _STAGE: save,
-                        _STATUS: staging_models.ProcessingStatus.FAILED.value,
-                    },
-                    {
-                        _STAGE: save,
-                        _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
-                        "updated_at": {"$lt": now - _STALE_SAVE},
-                    },
-                ],
-            },
-            {
-                "$set": {
-                    "processing": started.to_document(),
-                    "updated_at": now,
+        claim = {} if claimed_link is None else {_CLAIMED_LINK: claimed_link}
+
+        try:
+            result = await self._collection.update_one(
+                {
+                    "_id": file_id,
+                    "document_id": {_EXISTS: True},
+                    "$or": [
+                        {_STAGE: staging_models.ProcessingStage.PARSE.value},
+                        {
+                            _STAGE: save,
+                            _STATUS: staging_models.ProcessingStatus.FAILED.value,
+                        },
+                        {
+                            _STAGE: save,
+                            _STATUS: staging_models.ProcessingStatus.IN_PROGRESS.value,
+                            "updated_at": {"$lt": now - _STALE_SAVE},
+                        },
+                    ],
                 },
-                # A file of a batch may be kept for longer already.
-                "$max": {
-                    "expires_at": now + timedelta(seconds=self._retention_seconds)
+                {
+                    "$set": {
+                        "processing": started.to_document(),
+                        "updated_at": now,
+                        **claim,
+                    },
+                    # A file of a batch may be kept for longer already.
+                    "$max": {
+                        "expires_at": now + timedelta(seconds=self._retention_seconds)
+                    },
                 },
-            },
-        )
+            )
+        except pymongo.errors.DuplicateKeyError as clash:
+            message = "Another upload with this source link is being made into a guide"
+            raise guidance_errors.LinkClaimedError(message) from clash
+
         return bool(result.modified_count)
 
     @mongo_timeouts.mongo(mongo_timeouts.FAST)
@@ -364,8 +406,12 @@ class MongoStagingStore:
         reason: str,
         code: staging_models.ProcessingErrorCode,
         problems: tuple[parse_problems.Problem, ...] = (),
+        *,
+        committed: bool = False,
     ) -> None:
-        """Record that the save failed, and why. It can be started again.
+        """Record that the save failed, and why. It can be started again, and so can
+        another file's that claims the same link, unless this one's document is
+        `committed`: then the claim is kept (see `start_saving`).
 
         A save already complete stays so: its document exists, whatever an overlapping
         delivery of the same message then does.
@@ -376,6 +422,7 @@ class MongoStagingStore:
         failure = staging_models.ProcessingFailure(
             code=code, message=reason, problems=problems
         )
+        release = {} if committed else {"$unset": {_CLAIMED_LINK: ""}}
 
         await self._collection.update_one(
             {
@@ -393,6 +440,7 @@ class MongoStagingStore:
                     _STATUS: staging_models.ProcessingStatus.FAILED.value,
                     "processing.error": failure.to_document(),
                     "updated_at": datetime.now(UTC),
-                }
+                },
+                **release,
             },
         )

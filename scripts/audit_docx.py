@@ -182,6 +182,12 @@ _ALTERNATE_CONTENT = f"{_MC}AlternateContent"
 _CHOICE = f"{_MC}Choice"
 _FALLBACK = f"{_MC}Fallback"
 
+# The elements that draw a picture, and where each names the part holding its bytes.
+_PICTURES = {
+    qn("a:blip"): qn("r:embed"),
+    "{urn:schemas-microsoft-com:vml}imagedata": qn("r:id"),
+}
+
 _WHITESPACE_RUN = re.compile(r"\s+")
 
 # A link field's instruction, e.g. `HYPERLINK "https://example.org/a"`.
@@ -868,17 +874,23 @@ def colour_mark(element: Any) -> frozenset[str]:
 
 
 def pictures(run: Any) -> Iterator[Any]:
-    """The pictures this run draws.
+    """The pictures this run draws, as DrawingML or as the older VML.
 
-    Only the run's own w:drawing children are looked at, never its descendants, which
-    is what keeps a text box out: Word wraps a text box's drawing in an
-    mc:AlternateContent, so it is a grandchild. A drawing holding a shape rather than
-    a picture has no a:blip and is no picture here.
+    One branch of an alternate is looked at, as everywhere here. A text box is not
+    looked inside: the walk above reaches its runs, and counts their pictures there. A
+    drawing holding a shape rather than a picture is no picture.
     """
-    for drawing in run.findall(qn("w:drawing")):
-        for blip in drawing.iter(qn("a:blip")):
-            if blip.get(qn("r:embed")):
-                yield blip
+    pending = [run]
+    while pending:
+        node = pending.pop()
+        if node.tag == _TEXT_BOX:
+            continue
+
+        attribute = _PICTURES.get(node.tag)
+        if attribute and node.get(attribute):
+            yield node
+
+        pending.extend(reversed(rendered_children(node)))
 
 
 def list_features(paragraph: Paragraph) -> frozenset[str]:

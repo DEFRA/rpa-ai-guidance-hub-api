@@ -40,12 +40,14 @@ async def hub(mongo_database, s3_client):
     await guidance_records.ensure_indexes(mongo_database)
 
     staging = staging_router.get_staging_store(mongo_database)
+    await staging.ensure_indexes()
+    search_index = fake_search_index.InMemorySearchIndex()
     submitter = fake_submitter.InMemorySubmitter(
         conversion.ConversionHandler(
             mongo_database,
             staging,
             service.GuidanceService(s3_client=s3_client),
-            fake_search_index.InMemorySearchIndex(),
+            search_index,
             s3_client=s3_client,
         )
     )
@@ -66,6 +68,7 @@ async def hub(mongo_database, s3_client):
             database=mongo_database,
             staging=staging,
             submitter=submitter,
+            search_index=search_index,
             s3=s3_client,
         )
 

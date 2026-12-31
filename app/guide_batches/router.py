@@ -17,11 +17,12 @@ from app import config
 from app.admin import tasks
 from app.common import mongo, s3
 from app.guidance import ids as guidance_ids
+from app.guidance import router as guidance_router
 from app.guidance.documents.staging import router as staging_router
 from app.guidance.documents.staging import schemas as staging_schemas
 from app.guidance.documents.staging import service as staging_service
 from app.guidance.documents.staging import store as staging_store
-from app.guide_batches import importing, schemas, store
+from app.guide_batches import converting, importing, models, schemas, store
 
 if TYPE_CHECKING:
     import pymongo.asynchronous.database
@@ -40,6 +41,14 @@ Database = Annotated[
 ]
 Staging = Annotated[
     staging_store.StagingStore, fastapi.Depends(staging_router.get_staging_store)
+]
+ZipFileId = Annotated[
+    guidance_ids.FileId,
+    fastapi.Path(
+        description="The `fileId` of the uploaded zip file, from cdp-uploader's "
+        "status for the upload. Not the `uploadId`, nor the `fileId` of a guide in "
+        "the zip file"
+    ),
 ]
 
 
@@ -79,6 +88,27 @@ async def _start_import_once(
     tasks.start(importer.run, batch, zip_file.s3_key)
 
 
+async def _answered(
+    batch: models.GuideBatch, staging: staging_store.StagingStore
+) -> schemas.BatchResponse:
+    staged = await staging.get_many([guide.file_id for guide in batch.guides])
+    return schemas.BatchResponse.from_models(batch, staged)
+
+
+async def _found(
+    database: pymongo.asynchronous.database.AsyncDatabase,
+    file_id: guidance_ids.FileId,
+) -> models.GuideBatch:
+    batch = await store.find(database, file_id)
+    if batch is None:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_404_NOT_FOUND,
+            detail=f"No batch {file_id}: not uploaded yet, or expired",
+        )
+
+    return batch
+
+
 @router.get("")
 async def list_batches(database: Database) -> schemas.BatchesResponse:
     """The batches that have not expired, newest first, without their guides."""
@@ -87,29 +117,54 @@ async def list_batches(database: Database) -> schemas.BatchesResponse:
 
 @router.get("/{file_id}")
 async def read_batch(
-    file_id: Annotated[
-        guidance_ids.FileId,
-        fastapi.Path(
-            description="The `fileId` of the uploaded zip file, from cdp-uploader's "
-            "status for the upload. Not the `uploadId`, nor the `fileId` of a guide in "
-            "the zip file"
-        ),
-    ],
-    database: Database,
-    staging: Staging,
+    file_id: ZipFileId, database: Database, staging: Staging
 ) -> schemas.BatchResponse:
     """Read one batch of guides, which is keyed by the file id of the zip file they
     were uploaded in."""
-    batch = await store.find(database, file_id)
-    if batch is None:
+    return await _answered(await _found(database, file_id), staging)
+
+
+@router.post(
+    "/{file_id}/conversions",
+    status_code=fastapi.status.HTTP_202_ACCEPTED,
+    responses={
+        fastapi.status.HTTP_404_NOT_FOUND: {"description": "No such batch"},
+        fastapi.status.HTTP_409_CONFLICT: {"description": "The batch is not ready"},
+    },
+)
+async def convert_batch(
+    file_id: ZipFileId,
+    request: schemas.ConvertRequest,
+    database: Database,
+    staging: Staging,
+    saving_service: guidance_router.Saving,
+) -> schemas.ConvertResponse:
+    """Start converting the guides chosen, as new guides or new versions. Each goes live
+    once it is converted: follow them on the batch. One that cannot be is refused on
+    its own. Converting a guide again never saves it twice."""
+    batch = await _found(database, file_id)
+    if batch.status is not models.BatchStatus.READY:
         raise fastapi.HTTPException(
-            status_code=fastapi.status.HTTP_404_NOT_FOUND,
-            detail=f"No batch {file_id}: not uploaded yet, or expired",
+            status_code=fastapi.status.HTTP_409_CONFLICT,
+            detail=f"Batch {file_id} is {batch.status}, not ready",
         )
 
-    staged = await staging.get_many([guide.file_id for guide in batch.guides])
+    unknown = set(request.file_ids) - {guide.file_id for guide in batch.guides}
+    if unknown:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Not in batch {file_id}: {', '.join(sorted(unknown))}",
+        )
 
-    return schemas.BatchResponse.from_models(batch, staged)
+    chosen = [guide for guide in batch.guides if guide.file_id in request.file_ids]
+    refused = await converting.convert(
+        database, saving_service, batch.file_id, chosen, request.converted_by
+    )
+
+    return schemas.ConvertResponse(
+        batch=await _answered(batch, staging),
+        refused=[schemas.RefusalResponse.from_model(each) for each in refused],
+    )
 
 
 @callback_router.post(

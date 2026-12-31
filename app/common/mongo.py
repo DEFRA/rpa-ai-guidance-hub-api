@@ -68,4 +68,5 @@ async def check_connection(client: pymongo.AsyncMongoClient) -> None:
 
 
 async def _ensure_indexes(db: pymongo.asynchronous.database.AsyncDatabase) -> None:
-    await db[store.COLLECTION_NAME].create_index("expires_at", expireAfterSeconds=0)
+    retention_seconds = app_config.get_config().staging_retention_seconds
+    await store.MongoStagingStore(db, retention_seconds).ensure_indexes()
