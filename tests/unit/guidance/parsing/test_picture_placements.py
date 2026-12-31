@@ -83,56 +83,58 @@ def _guide(runs: str, picture_format: str = "png", *, linked: bool = False) -> b
     return buffer.getvalue()
 
 
-@_PLACEMENTS
-def test_an_unsupported_picture_is_refused_and_counted_once(drawn):
-    source = _guide(_run(drawn), "emf")
+class TestAPictureThatCannotBeShown:
+    @_PLACEMENTS
+    def test_an_unsupported_picture_is_refused_and_counted_once(self, drawn):
+        source = _guide(_run(drawn), "emf")
 
-    with pytest.raises(errors.UnsupportedContentError) as refused:
-        parser.parse_docx(source)
+        with pytest.raises(errors.UnsupportedContentError) as refused:
+            parser.parse_docx(source)
 
-    [problem] = refused.value.problems
-    assert problem.details == {"format": "emf", "count": 1}
-    assert problem.locations[0].section_heading == "Applying"
+        [problem] = refused.value.problems
+        assert problem.details == {"format": "emf", "count": 1}
+        assert problem.locations[0].section_heading == "Applying"
 
+    def test_a_vml_picture_kept_outside_the_file_says_nothing(self):
+        runs = _run("<w:t>Send the form</w:t>") + _run(_VML)
 
-@_PLACEMENTS
-def test_a_supported_picture_is_shown_once(drawn):
-    parsed = parser.parse_docx(_guide(_run(drawn)))
+        parsed = parser.parse_docx(_guide(runs, linked=True))
 
-    [image] = parsed.images
-    assert parsed.sections[0].content.count(f"![]({image.name})") == 1
-
-
-@pytest.mark.parametrize(
-    "instruction",
-    ['INCLUDEPICTURE "a.png"', "LINK Excel.Sheet.12", 'HYPERLINK "https://a.example"'],
-)
-def test_a_picture_a_field_renders_is_shown(instruction):
-    parsed = parser.parse_docx(_guide(_field(instruction, _run(_OBJECT))))
-
-    [image] = parsed.images
-    assert parsed.sections[0].content == f"![]({image.name})"
+        assert parsed.images == []
+        assert parsed.sections[0].content == "Send the form"
 
 
-def test_text_in_the_same_run_as_a_picture_is_kept_in_order():
-    runs = _run(f"<w:t>Before</w:t>{_OBJECT}<w:t>after</w:t>")
+class TestAPictureThatIsShown:
+    @_PLACEMENTS
+    def test_a_supported_picture_is_shown_once(self, drawn):
+        parsed = parser.parse_docx(_guide(_run(drawn)))
 
-    parsed = parser.parse_docx(_guide(runs))
+        [image] = parsed.images
+        assert parsed.sections[0].content.count(f"![]({image.name})") == 1
 
-    [image] = parsed.images
-    assert parsed.sections[0].content == f"Before![]({image.name})after"
+    @pytest.mark.parametrize(
+        "instruction",
+        [
+            'INCLUDEPICTURE "a.png"',
+            "LINK Excel.Sheet.12",
+            'HYPERLINK "https://a.example"',
+        ],
+    )
+    def test_a_picture_a_field_renders_is_shown(self, instruction):
+        parsed = parser.parse_docx(_guide(_field(instruction, _run(_OBJECT))))
 
+        [image] = parsed.images
+        assert parsed.sections[0].content == f"![]({image.name})"
 
-def test_every_picture_in_a_group_is_shown():
-    parsed = parser.parse_docx(_guide(_run(_DRAWING + _DRAWING)))
+    def test_text_in_the_same_run_as_a_picture_is_kept_in_order(self):
+        runs = _run(f"<w:t>Before</w:t>{_OBJECT}<w:t>after</w:t>")
 
-    assert len(parsed.images) == 2
+        parsed = parser.parse_docx(_guide(runs))
 
+        [image] = parsed.images
+        assert parsed.sections[0].content == f"Before![]({image.name})after"
 
-def test_a_vml_picture_kept_outside_the_file_says_nothing():
-    runs = _run("<w:t>Send the form</w:t>") + _run(_VML)
+    def test_every_picture_in_a_group_is_shown(self):
+        parsed = parser.parse_docx(_guide(_run(_DRAWING + _DRAWING)))
 
-    parsed = parser.parse_docx(_guide(runs, linked=True))
-
-    assert parsed.images == []
-    assert parsed.sections[0].content == "Send the form"
+        assert len(parsed.images) == 2
