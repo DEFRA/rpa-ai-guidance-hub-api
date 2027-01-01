@@ -6,13 +6,13 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "aws-embedded-metrics==3.5.0",
-    "boto3==1.45.3",
+    "boto3==1.45.8",
     "ecs-logging==2.3.0",
-    "fastapi==0.168.3",
-    "httpx2==2.18.1",
+    "fastapi==0.168.4",
+    "httpx2==2.18.2",
     "lxml==6.2.1",
     "markdown-it-py==4.4.0",
-    "pydantic-ai-slim[bedrock]==2.82.0",
+    "pydantic-ai-slim[bedrock]==2.84.0",
     "pydantic-settings==2.16.4",
     "pyjwt==2.15.1",
     "pymongo[aws,encryption,snappy,zstd]==4.20.3",
@@ -23,7 +23,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "debugpy==1.8.22",
+    "debugpy==1.8.23",
     "moto[s3]==5.2.7",
     "mypy==2.5.0",
     "pre-commit==4.7.0",
@@ -34,8 +34,8 @@ dev = [
     "pyyaml==6.0.5",
     "ruff==0.17.8",
     "taskipy==1.14.1",
-    "testcontainers==4.15.0",
-    "vcrpy==9.4.2",
+    "testcontainers==4.16.0",
+    "vcrpy==10.0.0",
 ]
 
 [project.scripts]
